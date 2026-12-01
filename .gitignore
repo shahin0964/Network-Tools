@@ -1,0 +1,12 @@
+# Flutter / Dart / Android
+.dart_tool/
+.packages
+build/
+.flutter-plugins
+.flutter-plugins-dependencies
+android/.gradle/
+android/local.properties
+android/captures/
+*.iml
+.idea/
+.DS_Store
