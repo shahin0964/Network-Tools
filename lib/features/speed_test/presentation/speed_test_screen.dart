@@ -100,7 +100,7 @@ class _SpeedTestScreenState extends ConsumerState<SpeedTestScreen> {
             title: 'Test Server',
             children: [
               DropdownButtonFormField<SpeedTestServer>(
-                value: _server,
+                initialValue: _server,
                 items: SpeedTestRepository.servers
                     .map((s) => DropdownMenuItem(value: s, child: Text(s.name, overflow: TextOverflow.ellipsis)))
                     .toList(),

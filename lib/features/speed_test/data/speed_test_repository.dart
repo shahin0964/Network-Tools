@@ -100,7 +100,7 @@ class SpeedTestRepository {
       );
       dlBytes += res.data?.length ?? 0;
       final secs = max(dlSw.elapsedMilliseconds / 1000.0, 0.05);
-      final mbps = (dlBytes * 8) / (secs * 1_000_000);
+      final mbps = (dlBytes * 8) / (secs * 1000000);
       yield SpeedTestProgress(
         phase: 'download',
         latencyMs: avgLatency,
@@ -110,7 +110,7 @@ class SpeedTestRepository {
       );
     }
     dlSw.stop();
-    final finalDlMbps = (dlBytes * 8) / (max(dlSw.elapsedMilliseconds / 1000.0, 0.05) * 1_000_000);
+    final finalDlMbps = (dlBytes * 8) / (max(dlSw.elapsedMilliseconds / 1000.0, 0.05) * 1000000);
 
     // 3. Upload (4 MB payload)
     yield SpeedTestProgress(
@@ -131,7 +131,7 @@ class SpeedTestRepository {
       ),
     );
     ulSw.stop();
-    final finalUlMbps = (payload.length * 8) / (max(ulSw.elapsedMilliseconds / 1000.0, 0.05) * 1_000_000);
+    final finalUlMbps = (payload.length * 8) / (max(ulSw.elapsedMilliseconds / 1000.0, 0.05) * 1000000);
 
     yield SpeedTestProgress(
       phase: 'done',
