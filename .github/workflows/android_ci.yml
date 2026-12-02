@@ -7,6 +7,9 @@ on:
     branches: [ main, master ]
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build_and_test:
     runs-on: ubuntu-latest
@@ -51,8 +54,22 @@ jobs:
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: flutter build apk --release
 
-      - name: Upload Release APK
+      - name: Rename signed APK
+        run: cp build/app/outputs/flutter-apk/app-release.apk build/app/outputs/flutter-apk/Network_Tools_release.apk
+
+      - name: Upload Release APK Artifact
         uses: actions/upload-artifact@v4
         with:
           name: network-tools-release-apk
-          path: build/app/outputs/flutter-apk/app-release.apk
+          path: build/app/outputs/flutter-apk/Network_Tools_release.apk
+
+      - name: Publish GitHub Release
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="v1.0.${{ github.run_number }}"
+          gh release create "$TAG" \
+            build/app/outputs/flutter-apk/Network_Tools_release.apk \
+            --title "Network Tools $TAG" \
+            --notes "Automated signed release APK build from commit ${{ github.sha }}."

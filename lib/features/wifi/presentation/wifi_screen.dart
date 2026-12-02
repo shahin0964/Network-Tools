@@ -193,14 +193,27 @@ class _WifiScreenState extends ConsumerState<WifiScreen> {
 
   Widget _buildConnectionCard() {
     final d = _details!;
+    final String ssidDisplay;
+    if (d.ssid != null) {
+      ssidDisplay = d.ssid!;
+    } else if (!d.isConnected) {
+      ssidDisplay = 'Not connected';
+    } else if (!d.hasLocationPermission) {
+      ssidDisplay = 'Connected (Grant Location for SSID)';
+    } else if (!d.isLocationEnabled) {
+      ssidDisplay = 'Connected (Turn on Device GPS/Location)';
+    } else {
+      ssidDisplay = 'Connected (SSID Hidden)';
+    }
+
     return InfoCard(
       title: 'Active Wi-Fi Connection',
       trailing: StatusBadge(
-        label: d.isWifiEnabled ? (d.ssid ?? 'Wi-Fi On') : 'Wi-Fi Off',
-        tone: d.isWifiEnabled ? BadgeTone.success : BadgeTone.warning,
+        label: d.isConnected ? (d.ssid ?? 'Connected') : (d.isWifiEnabled ? 'Wi-Fi On' : 'Wi-Fi Off'),
+        tone: d.isConnected ? BadgeTone.success : BadgeTone.warning,
       ),
       children: [
-        KeyValueRow(label: 'SSID', value: d.ssid ?? (d.hasLocationPermission ? 'Not connected' : 'Hidden (Grant Location)')),
+        KeyValueRow(label: 'SSID', value: ssidDisplay),
         KeyValueRow(label: 'BSSID', value: d.bssid ?? 'Unavailable', monospace: true),
         KeyValueRow(label: 'Signal (RSSI)', value: d.rssiDbm != null ? '${d.rssiDbm} dBm' : 'Unavailable', monospace: true),
         KeyValueRow(label: 'Frequency / Channel', value: d.frequencyMhz != null ? '${d.frequencyMhz} MHz (Ch ${d.channel ?? "?"})' : 'Unavailable', monospace: true),

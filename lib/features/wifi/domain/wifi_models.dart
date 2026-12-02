@@ -1,7 +1,9 @@
 class WifiConnectionDetails {
   const WifiConnectionDetails({
     required this.isWifiEnabled,
+    required this.isConnected,
     required this.hasLocationPermission,
+    required this.isLocationEnabled,
     this.ssid,
     this.bssid,
     this.rssiDbm,
@@ -13,7 +15,9 @@ class WifiConnectionDetails {
   });
 
   final bool isWifiEnabled;
+  final bool isConnected;
   final bool hasLocationPermission;
+  final bool isLocationEnabled;
   final String? ssid;
   final String? bssid;
   final int? rssiDbm;

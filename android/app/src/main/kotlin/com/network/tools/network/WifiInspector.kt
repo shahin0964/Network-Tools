@@ -4,17 +4,22 @@ import android.Manifest
 import android.annotation.SuppressLint
 import android.content.Context
 import android.content.pm.PackageManager
+import android.location.LocationManager
 import android.net.ConnectivityManager
+import android.net.Network
 import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import android.net.wifi.ScanResult
 import android.net.wifi.WifiInfo
 import android.net.wifi.WifiManager
 import android.os.Build
 import androidx.core.content.ContextCompat
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 /**
  * Inspects active Wi-Fi connection and nearby access points while strictly respecting
- * Android location/nearby permissions and OS scan throttling.
+ * Android location/nearby permissions, FLAG_INCLUDE_LOCATION_INFO on API 31+, and OS scan throttling.
  */
 class WifiInspector(private val context: Context) {
 
@@ -36,15 +41,60 @@ class WifiInspector(private val context: Context) {
         return fine
     }
 
+    private fun isLocationEnabled(): Boolean {
+        val lm = context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager ?: return false
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            lm.isLocationEnabled
+        } else {
+            @Suppress("DEPRECATION")
+            lm.isProviderEnabled(LocationManager.GPS_PROVIDER) || lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER)
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun fetchWifiInfoWithLocationFlag(): WifiInfo? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return null
+        val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+        var result: WifiInfo? = null
+        val latch = CountDownLatch(1)
+        val callback = object : ConnectivityManager.NetworkCallback(FLAG_INCLUDE_LOCATION_INFO) {
+            override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
+                if (caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) {
+                    result = caps.transportInfo as? WifiInfo
+                    latch.countDown()
+                }
+            }
+        }
+        val request = NetworkRequest.Builder()
+            .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
+            .build()
+        try {
+            cm.registerNetworkCallback(request, callback)
+            latch.await(450, TimeUnit.MILLISECONDS)
+        } catch (_: Exception) {
+        } finally {
+            try {
+                cm.unregisterNetworkCallback(callback)
+            } catch (_: Exception) {}
+        }
+        return result
+    }
+
     @SuppressLint("MissingPermission")
     @Suppress("DEPRECATION")
     fun getWifiConnectionInfo(): Map<String, Any?> {
         val wm = wifiManager
         val isWifiEnabled = wm.isWifiEnabled
         val hasPerm = hasLocationOrNearbyPermission()
+        val locEnabled = isLocationEnabled()
 
-        var info: WifiInfo? = null
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        var info: WifiInfo? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            fetchWifiInfoWithLocationFlag()
+        } else {
+            null
+        }
+
+        if (info == null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
             val active = cm.activeNetwork
             val caps = if (active != null) cm.getNetworkCapabilities(active) else null
@@ -56,13 +106,15 @@ class WifiInspector(private val context: Context) {
             info = wm.connectionInfo
         }
 
-        val rawSsid = info?.ssid?.removePrefix("\"")?.removeSuffix("\"")
-        val ssid = if (!hasPerm || rawSsid == null || rawSsid == "<unknown ssid>") null else rawSsid
-        val rawBssid = info?.bssid
-        val bssid = if (!hasPerm || rawBssid == null || rawBssid == "02:00:00:00:00:00") null else rawBssid
         val freq = info?.frequency ?: -1
         val rssi = info?.rssi ?: -127
         val linkSpeed = info?.linkSpeed ?: -1
+        val isConnected = isWifiEnabled && (rssi > -127 || linkSpeed > 0 || freq > 0)
+
+        val rawSsid = info?.ssid?.removePrefix("\"")?.removeSuffix("\"")
+        val ssid = if (!hasPerm || rawSsid.isNullOrBlank() || rawSsid == "<unknown ssid>") null else rawSsid
+        val rawBssid = info?.bssid
+        val bssid = if (!hasPerm || rawBssid.isNullOrBlank() || rawBssid == "02:00:00:00:00:00") null else rawBssid
 
         val standard = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             when (info?.wifiStandard) {
@@ -79,7 +131,9 @@ class WifiInspector(private val context: Context) {
 
         return mapOf(
             "isWifiEnabled" to isWifiEnabled,
+            "isConnected" to isConnected,
             "hasLocationPermission" to hasPerm,
+            "isLocationEnabled" to locEnabled,
             "ssid" to ssid,
             "bssid" to bssid,
             "rssiDbm" to if (rssi <= -127) null else rssi,

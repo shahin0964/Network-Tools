@@ -15,7 +15,9 @@ class WifiRepository {
     final m = await _native.invokeMap('getWifiInfo');
     return WifiConnectionDetails(
       isWifiEnabled: m['isWifiEnabled'] as bool? ?? false,
+      isConnected: m['isConnected'] as bool? ?? false,
       hasLocationPermission: m['hasLocationPermission'] as bool? ?? false,
+      isLocationEnabled: m['isLocationEnabled'] as bool? ?? true,
       ssid: m['ssid'] as String?,
       bssid: m['bssid'] as String?,
       rssiDbm: m['rssiDbm'] as int?,

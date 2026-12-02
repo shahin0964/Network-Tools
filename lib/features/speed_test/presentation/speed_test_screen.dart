@@ -101,14 +101,23 @@ class _SpeedTestScreenState extends ConsumerState<SpeedTestScreen> {
             children: [
               DropdownButtonFormField<SpeedTestServer>(
                 initialValue: _server,
+                isExpanded: true,
                 items: SpeedTestRepository.servers
-                    .map((s) => DropdownMenuItem(value: s, child: Text(s.name, overflow: TextOverflow.ellipsis)))
+                    .map((s) => DropdownMenuItem(
+                          value: s,
+                          child: Text(
+                            '${s.name} • ${s.region}',
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ))
                     .toList(),
                 onChanged: _running ? null : (s) => setState(() => _server = s ?? _server),
               ),
               const SizedBox(height: 8),
               Text(
-                'Data notice: Transfers ~24 MB per test.',
+                _server.uploadUrl == null
+                    ? 'Data notice: Transfers ~10–20 MB (Download & Latency only for this CDN).'
+                    : 'Data notice: Transfers ~24 MB per test (Download, Upload & Latency).',
                 style: Theme.of(context).textTheme.bodySmall?.copyWith(color: Theme.of(context).colorScheme.onSurfaceVariant),
               ),
               const SizedBox(height: 12),
@@ -151,7 +160,9 @@ class _SpeedTestScreenState extends ConsumerState<SpeedTestScreen> {
               ),
               KeyValueRow(
                 label: 'Upload',
-                value: _progress.uploadMbps != null ? '${_progress.uploadMbps!.toStringAsFixed(2)} Mbps' : '—',
+                value: _progress.uploadUnsupported
+                    ? 'N/A (Download-only CDN)'
+                    : (_progress.uploadMbps != null ? '${_progress.uploadMbps!.toStringAsFixed(2)} Mbps' : '—'),
                 monospace: true,
               ),
               KeyValueRow(

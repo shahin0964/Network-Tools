@@ -23,12 +23,135 @@ class _PingTracerouteScreenState extends ConsumerState<PingTracerouteScreen> {
   final List<String> _lines = [];
   String? _error;
 
+  // Per-tool configurable probe settings (accessible via top-right 3-dot button)
+  int? _pingCountOverride; // null = use global default, 0 = continuous
+  int _intervalMs = 500;
+  int? _timeoutMsOverride;
+  int _maxHops = 20;
+
   @override
   void dispose() {
     _cancelRequested = true;
     _hostCtrl.dispose();
     _portCtrl.dispose();
     super.dispose();
+  }
+
+  Future<void> _showProbeSettings() async {
+    final globalSettings = ref.read(settingsNotifierProvider);
+    int selectedCount = _pingCountOverride ?? globalSettings.defaultPingCount;
+    int selectedInterval = _intervalMs;
+    int selectedTimeout = _timeoutMsOverride ?? globalSettings.defaultTimeoutMs;
+    int selectedHops = _maxHops;
+
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setModalState) => Padding(
+          padding: const EdgeInsets.fromLTRB(20, 20, 20, 28),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                'Ping & Probe Settings',
+                style: Theme.of(ctx).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700),
+              ),
+              const SizedBox(height: 16),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  const Text('Ping Count'),
+                  DropdownButton<int>(
+                    value: selectedCount,
+                    items: const [
+                      DropdownMenuItem(value: 4, child: Text('4 packets')),
+                      DropdownMenuItem(value: 10, child: Text('10 packets')),
+                      DropdownMenuItem(value: 20, child: Text('20 packets')),
+                      DropdownMenuItem(value: 50, child: Text('50 packets')),
+                      DropdownMenuItem(value: 0, child: Text('Continuous (∞)')),
+                    ],
+                    onChanged: (v) {
+                      if (v != null) setModalState(() => selectedCount = v);
+                    },
+                  ),
+                ],
+              ),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  const Text('Ping Interval'),
+                  DropdownButton<int>(
+                    value: selectedInterval,
+                    items: const [
+                      DropdownMenuItem(value: 250, child: Text('250 ms')),
+                      DropdownMenuItem(value: 500, child: Text('500 ms')),
+                      DropdownMenuItem(value: 1000, child: Text('1000 ms')),
+                      DropdownMenuItem(value: 2000, child: Text('2000 ms')),
+                    ],
+                    onChanged: (v) {
+                      if (v != null) setModalState(() => selectedInterval = v);
+                    },
+                  ),
+                ],
+              ),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  const Text('Timeout per Probe'),
+                  DropdownButton<int>(
+                    value: selectedTimeout,
+                    items: const [
+                      DropdownMenuItem(value: 1000, child: Text('1000 ms')),
+                      DropdownMenuItem(value: 2000, child: Text('2000 ms')),
+                      DropdownMenuItem(value: 3000, child: Text('3000 ms')),
+                      DropdownMenuItem(value: 5000, child: Text('5000 ms')),
+                    ],
+                    onChanged: (v) {
+                      if (v != null) setModalState(() => selectedTimeout = v);
+                    },
+                  ),
+                ],
+              ),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  const Text('Traceroute Max Hops'),
+                  DropdownButton<int>(
+                    value: selectedHops,
+                    items: const [
+                      DropdownMenuItem(value: 15, child: Text('15 hops')),
+                      DropdownMenuItem(value: 20, child: Text('20 hops')),
+                      DropdownMenuItem(value: 30, child: Text('30 hops')),
+                    ],
+                    onChanged: (v) {
+                      if (v != null) setModalState(() => selectedHops = v);
+                    },
+                  ),
+                ],
+              ),
+              const SizedBox(height: 16),
+              SizedBox(
+                width: double.infinity,
+                child: FilledButton(
+                  onPressed: () {
+                    setState(() {
+                      _pingCountOverride = selectedCount;
+                      _intervalMs = selectedInterval;
+                      _timeoutMsOverride = selectedTimeout;
+                      _maxHops = selectedHops;
+                    });
+                    Navigator.of(ctx).pop();
+                  },
+                  child: const Text('Apply'),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 
   Future<void> _run() async {
@@ -47,13 +170,15 @@ class _PingTracerouteScreenState extends ConsumerState<PingTracerouteScreen> {
 
     final repo = ref.read(diagnosticsRepositoryProvider);
     final settings = ref.read(settingsNotifierProvider);
+    final pingCount = _pingCountOverride ?? settings.defaultPingCount;
+    final timeoutMs = _timeoutMsOverride ?? settings.defaultTimeoutMs;
 
     try {
       if (_mode == 'ping') {
         final rtts = <double>[];
-        for (var seq = 1; seq <= settings.defaultPingCount; seq++) {
-          if (_cancelRequested || !mounted) break;
-          final sample = await repo.pingOnce(host, seq, timeoutMs: settings.defaultTimeoutMs);
+        var seq = 1;
+        while (!_cancelRequested && mounted && (pingCount == 0 || seq <= pingCount)) {
+          final sample = await repo.pingOnce(host, seq, timeoutMs: timeoutMs);
           if (!mounted) break;
           setState(() {
             if (sample.success && sample.rttMs != null) {
@@ -63,17 +188,19 @@ class _PingTracerouteScreenState extends ConsumerState<PingTracerouteScreen> {
               _lines.add('seq=$seq ${sample.ip} [${sample.method}] FAILED (${sample.error ?? "timeout"})');
             }
           });
-          if (seq < settings.defaultPingCount && !_cancelRequested) {
-            await Future<void>.delayed(const Duration(milliseconds: 500));
+          if ((pingCount == 0 || seq < pingCount) && !_cancelRequested) {
+            await Future<void>.delayed(Duration(milliseconds: _intervalMs));
           }
+          seq++;
         }
+        final sent = seq - 1;
         final avg = rtts.isEmpty ? null : rtts.reduce((a, b) => a + b) / rtts.length;
         await ref.read(historyRepositoryProvider).record(
           toolType: 'Ping',
           target: host,
           summary: avg != null
-              ? '${rtts.length}/${settings.defaultPingCount} ok • avg ${avg.toStringAsFixed(1)} ms'
-              : '0/${settings.defaultPingCount} ok',
+              ? '${rtts.length}/$sent ok • avg ${avg.toStringAsFixed(1)} ms'
+              : '0/$sent ok',
           payload: {'lines': _lines},
           status: rtts.isNotEmpty ? 'success' : 'failed',
         );
@@ -86,7 +213,7 @@ class _PingTracerouteScreenState extends ConsumerState<PingTracerouteScreen> {
           });
           return;
         }
-        final res = await repo.testTcpPort(host, port, timeoutMs: settings.defaultTimeoutMs);
+        final res = await repo.testTcpPort(host, port, timeoutMs: timeoutMs);
         if (!mounted) return;
         final msg = res.reachable
             ? 'TCP $host:$port OPEN (${res.rttMs} ms)'
@@ -100,10 +227,9 @@ class _PingTracerouteScreenState extends ConsumerState<PingTracerouteScreen> {
           status: res.reachable ? 'success' : 'failed',
         );
       } else {
-        // Traceroute (TTL 1..20)
-        for (var ttl = 1; ttl <= 20; ttl++) {
+        for (var ttl = 1; ttl <= _maxHops; ttl++) {
           if (_cancelRequested || !mounted) break;
-          final sample = await repo.pingOnce(host, ttl, timeoutMs: 1500, ttl: ttl);
+          final sample = await repo.pingOnce(host, ttl, timeoutMs: timeoutMs, ttl: ttl);
           if (!mounted) break;
           setState(() {
             if (sample.success) {
@@ -130,8 +256,22 @@ class _PingTracerouteScreenState extends ConsumerState<PingTracerouteScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final settings = ref.watch(settingsNotifierProvider);
+    final activeCount = _pingCountOverride ?? settings.defaultPingCount;
+    final activeTimeout = _timeoutMsOverride ?? settings.defaultTimeoutMs;
+    final countLabel = activeCount == 0 ? 'Continuous' : '$activeCount pkts';
+
     return Scaffold(
-      appBar: AppBar(title: const Text('Ping, TCP & Traceroute')),
+      appBar: AppBar(
+        title: const Text('Ping, TCP & Traceroute'),
+        actions: [
+          IconButton(
+            tooltip: 'Ping & Probe Settings',
+            icon: const Icon(Icons.more_vert_rounded),
+            onPressed: _running ? null : _showProbeSettings,
+          ),
+        ],
+      ),
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
@@ -169,13 +309,15 @@ class _PingTracerouteScreenState extends ConsumerState<PingTracerouteScreen> {
               ],
             ],
           ),
-          if (_mode == 'traceroute') ...[
-            const SizedBox(height: 8),
-            Text(
-              'Note: Without root, Android uses unprivileged ICMP sockets. Some OEM kernels drop intermediate TTL-exceeded replies and show "*".',
-              style: Theme.of(context).textTheme.bodySmall?.copyWith(color: Theme.of(context).colorScheme.onSurfaceVariant),
-            ),
-          ],
+          const SizedBox(height: 8),
+          Text(
+            _mode == 'ping'
+                ? 'Config: $countLabel • $_intervalMs ms interval • $activeTimeout ms timeout (tap ⋮ to change)'
+                : _mode == 'traceroute'
+                    ? 'Config: max $_maxHops hops • $activeTimeout ms timeout. Without root, OEM kernels may show "*" for intermediate hops.'
+                    : 'Config: $activeTimeout ms connect timeout (tap ⋮ to change)',
+            style: Theme.of(context).textTheme.bodySmall?.copyWith(color: Theme.of(context).colorScheme.onSurfaceVariant),
+          ),
           const SizedBox(height: 12),
           Row(
             children: [
