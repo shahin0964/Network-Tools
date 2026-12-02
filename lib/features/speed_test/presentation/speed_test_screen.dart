@@ -161,7 +161,7 @@ class _SpeedTestScreenState extends ConsumerState<SpeedTestScreen> {
               KeyValueRow(
                 label: 'Upload',
                 value: _progress.uploadUnsupported
-                    ? 'N/A (Download-only CDN)'
+                    ? 'N/A (DL only)'
                     : (_progress.uploadMbps != null ? '${_progress.uploadMbps!.toStringAsFixed(2)} Mbps' : '—'),
                 monospace: true,
               ),

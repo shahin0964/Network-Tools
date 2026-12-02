@@ -14,6 +14,7 @@ class SpeedTestServer {
     this.uploadUrl,
     required this.pingUrl,
     this.isFastCom = false,
+    this.streams = 2,
   });
 
   final String id;
@@ -23,6 +24,7 @@ class SpeedTestServer {
   final String? uploadUrl;
   final String pingUrl;
   final bool isFastCom;
+  final int streams;
 }
 
 class SpeedTestProgress {
@@ -57,52 +59,31 @@ class SpeedTestRepository {
   static const List<SpeedTestServer> servers = [
     SpeedTestServer(
       id: 'cloudflare',
-      name: 'Cloudflare Global CDN (speed.cloudflare.com)',
+      name: 'Cloudflare Global CDN (Standard)',
       region: 'Global Anycast',
       downloadUrl: 'https://speed.cloudflare.com/__down?bytes=10000000',
       uploadUrl: 'https://speed.cloudflare.com/__up',
       pingUrl: 'https://speed.cloudflare.com/__down?bytes=0',
+      streams: 2,
+    ),
+    SpeedTestServer(
+      id: 'cloudflare_25m',
+      name: 'Cloudflare Global CDN (High-Speed 50MB)',
+      region: 'Global Anycast',
+      downloadUrl: 'https://speed.cloudflare.com/__down?bytes=25000000',
+      uploadUrl: 'https://speed.cloudflare.com/__up',
+      pingUrl: 'https://speed.cloudflare.com/__down?bytes=0',
+      streams: 2,
     ),
     SpeedTestServer(
       id: 'fast_com',
-      name: 'Fast.com / Netflix OCA (Download & Ping)',
+      name: 'Fast.com / Netflix OCA',
       region: 'Netflix Edge',
       downloadUrl: 'https://api.fast.com/netflix/speedtest/v2',
       uploadUrl: null,
       pingUrl: 'https://api.fast.com/netflix/speedtest/v2',
       isFastCom: true,
-    ),
-    SpeedTestServer(
-      id: 'tele2',
-      name: 'Tele2 Speedtest (speedtest.tele2.net)',
-      region: 'Europe',
-      downloadUrl: 'https://speedtest.tele2.net/10MB.zip',
-      uploadUrl: 'https://speedtest.tele2.net/upload.php',
-      pingUrl: 'https://speedtest.tele2.net/1KB.zip',
-    ),
-    SpeedTestServer(
-      id: 'hetzner_de',
-      name: 'Hetzner Falkenstein (fsn1-speed.hetzner.com)',
-      region: 'Germany, EU',
-      downloadUrl: 'https://fsn1-speed.hetzner.com/10MB.bin',
-      uploadUrl: null,
-      pingUrl: 'https://fsn1-speed.hetzner.com/',
-    ),
-    SpeedTestServer(
-      id: 'hetzner_fi',
-      name: 'Hetzner Helsinki (hel1-speed.hetzner.com)',
-      region: 'Finland, EU',
-      downloadUrl: 'https://hel1-speed.hetzner.com/10MB.bin',
-      uploadUrl: null,
-      pingUrl: 'https://hel1-speed.hetzner.com/',
-    ),
-    SpeedTestServer(
-      id: 'hetzner_us',
-      name: 'Hetzner Ashburn (ash-speed.hetzner.com)',
-      region: 'Virginia, US',
-      downloadUrl: 'https://ash-speed.hetzner.com/10MB.bin',
-      uploadUrl: null,
-      pingUrl: 'https://ash-speed.hetzner.com/',
+      streams: 1,
     ),
     SpeedTestServer(
       id: 'ovh',
@@ -110,15 +91,8 @@ class SpeedTestRepository {
       region: 'France, EU',
       downloadUrl: 'https://proof.ovh.net/files/10Mb.dat',
       uploadUrl: null,
-      pingUrl: 'https://proof.ovh.net/',
-    ),
-    SpeedTestServer(
-      id: 'cachefly',
-      name: 'CacheFly Global CDN (cachefly.net)',
-      region: 'Global CDN',
-      downloadUrl: 'https://cachefly.cachefly.net/10mb.test',
-      uploadUrl: null,
-      pingUrl: 'https://cachefly.cachefly.net/100kb.test',
+      pingUrl: 'https://proof.ovh.net/files/10Mb.dat',
+      streams: 1,
     ),
   ];
 
@@ -160,13 +134,17 @@ class SpeedTestRepository {
     for (var i = 0; i < 5; i++) {
       if (cancelToken.isCancelled) return;
       final sw = Stopwatch()..start();
-      if (server.isFastCom) {
-        await _dio.head<dynamic>(pingUrl, cancelToken: cancelToken);
-      } else {
+      if (server.id.startsWith('cloudflare')) {
         await _dio.get<dynamic>(
           pingUrl,
           cancelToken: cancelToken,
           options: Options(responseType: ResponseType.bytes),
+        );
+      } else {
+        await _dio.head<dynamic>(
+          pingUrl,
+          cancelToken: cancelToken,
+          options: Options(headers: const {'Connection': 'close'}),
         );
       }
       sw.stop();
@@ -183,19 +161,22 @@ class SpeedTestRepository {
       jitter = diffs / (rtts.length - 1);
     }
 
-    // 2. Download (2 x 10 MB streams, or 1 Fast.com stream capped at 15 MB)
+    // 2. Download
     yield SpeedTestProgress(phase: 'download', latencyMs: avgLatency, jitterMs: jitter);
     var dlBytes = 0;
     final dlSw = Stopwatch()..start();
-    final streamCount = server.isFastCom ? 1 : 2;
-    for (var stream = 0; stream < streamCount; stream++) {
+    for (var stream = 0; stream < server.streams; stream++) {
       if (cancelToken.isCancelled) return;
       final res = await _dio.get<List<int>>(
         downloadUrl,
         cancelToken: cancelToken,
         options: Options(
           responseType: ResponseType.bytes,
-          headers: server.isFastCom ? {'Range': 'bytes=0-15728639'} : null,
+          receiveTimeout: const Duration(seconds: 45),
+          headers: {
+            if (server.isFastCom) 'Range': 'bytes=0-15728639',
+            if (!server.id.startsWith('cloudflare')) 'Connection': 'close',
+          },
         ),
       );
       dlBytes += res.data?.length ?? 0;
@@ -240,6 +221,8 @@ class SpeedTestRepository {
       data: Stream.fromIterable([payload]),
       cancelToken: cancelToken,
       options: Options(
+        sendTimeout: const Duration(seconds: 45),
+        receiveTimeout: const Duration(seconds: 45),
         headers: {Headers.contentLengthHeader: payload.length},
       ),
     );
