@@ -175,7 +175,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       ),
       body: RefreshIndicator(
         onRefresh: () async {
-          await ref.refresh(dashboardProvider.future);
+          ref.invalidate(dashboardProvider);
+          await ref.read(dashboardProvider.future);
           await _probeTopology();
         },
         child: ListView(
