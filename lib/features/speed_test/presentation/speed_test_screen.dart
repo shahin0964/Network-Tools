@@ -50,8 +50,9 @@ class _SpeedTestScreenState extends ConsumerState<SpeedTestScreen> {
         builder: (ctx) => AlertDialog(
           title: const Text('Data Usage Warning'),
           content: const Text(
-            'Running a real-time speed test transfers ~33 MB of data (25 MB download + 8 MB upload) '
-            'over your active connection. Carrier data charges may apply on cellular networks.\n\nProceed?',
+            'Running a 10s Download + 8s Upload multi-stream speed test transfers variable data '
+            'depending on your connection speed (e.g. ~20–250 MB on fast Wi-Fi). '
+            'Carrier data charges may apply on cellular networks.\n\nProceed?',
           ),
           actions: [
             TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: const Text('Cancel')),
@@ -186,9 +187,9 @@ class _SpeedTestScreenState extends ConsumerState<SpeedTestScreen> {
                     const SizedBox(height: 4),
                     Text(
                       _sample.phase == 'download'
-                          ? 'Live Download Stream'
+                          ? 'Live Download Stream (10s • 4x parallel)'
                           : _sample.phase == 'upload'
-                              ? 'Live Upload Stream'
+                              ? 'Live Upload Stream (8s • 3x parallel)'
                               : _sample.phase == 'latency'
                                   ? 'Measuring Router & Internet Latency...'
                                   : _sample.phase == 'done'
