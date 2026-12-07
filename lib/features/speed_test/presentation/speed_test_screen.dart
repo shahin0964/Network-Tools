@@ -1,11 +1,25 @@
 import 'package:dio/dio.dart';
+import 'package:fl_chart/fl_chart.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/widgets/info_card.dart';
 import '../../../core/widgets/status_badge.dart';
 import '../../history/data/history_repository.dart';
+import '../../network_info/data/network_info_repository.dart';
+import '../../network_info/domain/network_info_models.dart';
 import '../../settings/data/settings_repository.dart';
+import '../../wifi/data/wifi_repository.dart';
+import '../../wifi/domain/wifi_models.dart';
 import '../data/speed_test_repository.dart';
+
+final _activeNetworkProvider = FutureProvider.autoDispose((ref) async {
+  final net = await ref.watch(networkInfoRepositoryProvider).fetchFullSnapshot(includePublicIp: false);
+  WifiConnectionDetails? wifi;
+  try {
+    wifi = await ref.watch(wifiRepositoryProvider).getConnectionDetails();
+  } catch (_) {}
+  return (net: net, wifi: wifi);
+});
 
 class SpeedTestScreen extends ConsumerStatefulWidget {
   const SpeedTestScreen({super.key});
@@ -15,8 +29,9 @@ class SpeedTestScreen extends ConsumerStatefulWidget {
 }
 
 class _SpeedTestScreenState extends ConsumerState<SpeedTestScreen> {
-  SpeedTestServer _server = SpeedTestRepository.servers.first;
-  SpeedTestProgress _progress = const SpeedTestProgress(phase: 'idle');
+  LiveSpeedSample _sample = const LiveSpeedSample(phase: 'idle');
+  final List<double> _dlPoints = [];
+  final List<double> _ulPoints = [];
   CancelToken? _cancelToken;
   bool _running = false;
   String? _error;
@@ -27,7 +42,7 @@ class _SpeedTestScreenState extends ConsumerState<SpeedTestScreen> {
     super.dispose();
   }
 
-  Future<void> _confirmAndRun() async {
+  Future<void> _confirmAndRun(NetworkInfoSnapshot? net) async {
     final settings = ref.read(settingsNotifierProvider);
     if (!settings.speedTestConsentAccepted) {
       final ok = await showDialog<bool>(
@@ -35,12 +50,12 @@ class _SpeedTestScreenState extends ConsumerState<SpeedTestScreen> {
         builder: (ctx) => AlertDialog(
           title: const Text('Data Usage Warning'),
           content: const Text(
-            'Running a speed test transfers ~24 MB of data (20 MB download + 4 MB upload). '
-            'If you are on a metered cellular plan, carrier data charges may apply.\n\nProceed?',
+            'Running a real-time speed test transfers ~33 MB of data (25 MB download + 8 MB upload) '
+            'over your active connection. Carrier data charges may apply on cellular networks.\n\nProceed?',
           ),
           actions: [
             TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: const Text('Cancel')),
-            FilledButton(onPressed: () => Navigator.of(ctx).pop(true), child: const Text('Run Test')),
+            FilledButton(onPressed: () => Navigator.of(ctx).pop(true), child: const Text('Start Test')),
           ],
         ),
       );
@@ -53,27 +68,41 @@ class _SpeedTestScreenState extends ConsumerState<SpeedTestScreen> {
       _cancelToken = token;
       _running = true;
       _error = null;
-      _progress = const SpeedTestProgress(phase: 'latency');
+      _dlPoints.clear();
+      _ulPoints.clear();
+      _sample = const LiveSpeedSample(phase: 'latency');
     });
 
     try {
       final repo = ref.read(speedTestRepositoryProvider);
-      await for (final p in repo.runTest(server: _server, cancelToken: token)) {
+      await for (final s in repo.runRealtimeTest(
+        gatewayIp: net?.gateway,
+        cancelToken: token,
+      )) {
         if (!mounted) break;
-        setState(() => _progress = p);
+        setState(() {
+          _sample = s;
+          if (s.phase == 'download' && s.liveMbps > 0) {
+            _dlPoints.add(s.liveMbps);
+          } else if (s.phase == 'upload' && s.liveMbps > 0) {
+            _ulPoints.add(s.liveMbps);
+          }
+        });
       }
-      if (_progress.phase == 'done') {
+
+      if (_sample.phase == 'done') {
         await ref.read(historyRepositoryProvider).record(
-          toolType: 'Speed Test',
-          target: _server.id,
+          toolType: 'Real-Time Speed Test',
+          target: net?.networkType ?? 'Active Network',
           summary:
-              'DL ${_progress.downloadMbps?.toStringAsFixed(1)} Mbps • UL ${_progress.uploadMbps?.toStringAsFixed(1)} Mbps • ${_progress.latencyMs?.toStringAsFixed(0)} ms',
+              'DL ${_sample.downloadAvgMbps?.toStringAsFixed(1)} Mbps • UL ${_sample.uploadAvgMbps?.toStringAsFixed(1)} Mbps • ${_sample.internetLatencyMs?.toStringAsFixed(0)} ms',
           payload: {
-            'downloadMbps': _progress.downloadMbps,
-            'uploadMbps': _progress.uploadMbps,
-            'latencyMs': _progress.latencyMs,
-            'jitterMs': _progress.jitterMs,
-            'bytes': _progress.bytesTransferred,
+            'downloadMbps': _sample.downloadAvgMbps,
+            'uploadMbps': _sample.uploadAvgMbps,
+            'internetLatencyMs': _sample.internetLatencyMs,
+            'routerLatencyMs': _sample.routerLatencyMs,
+            'jitterMs': _sample.jitterMs,
+            'bytes': _sample.bytesTransferred,
           },
         );
       }
@@ -90,51 +119,142 @@ class _SpeedTestScreenState extends ConsumerState<SpeedTestScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final mbUsed = (_progress.bytesTransferred / (1024 * 1024)).toStringAsFixed(1);
+    final activeAsync = ref.watch(_activeNetworkProvider);
+    final net = activeAsync.valueOrNull?.net;
+    final wifi = activeAsync.valueOrNull?.wifi;
+    final mbUsed = (_sample.bytesTransferred / (1024 * 1024)).toStringAsFixed(1);
+
+    final String liveHeadline;
+    if (_sample.phase == 'download' || _sample.phase == 'upload') {
+      liveHeadline = '${_sample.liveMbps.toStringAsFixed(2)} Mbps';
+    } else if (_sample.phase == 'done' && _sample.downloadAvgMbps != null) {
+      liveHeadline = '${_sample.downloadAvgMbps!.toStringAsFixed(2)} Mbps';
+    } else {
+      liveHeadline = '0.00 Mbps';
+    }
+
     return Scaffold(
-      appBar: AppBar(title: const Text('Internet Speed Test')),
+      appBar: AppBar(
+        title: const Text('Real-Time Speed Test'),
+        actions: [
+          IconButton(
+            tooltip: 'Refresh Network Info',
+            icon: const Icon(Icons.refresh_rounded),
+            onPressed: _running ? null : () => ref.invalidate(_activeNetworkProvider),
+          ),
+        ],
+      ),
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
           InfoCard(
-            title: 'Test Server',
+            title: 'Active Connection',
+            trailing: StatusBadge(
+              label: net == null ? 'Checking...' : (net.isConnected ? net.networkType : 'Offline'),
+              tone: (net?.isConnected ?? false) ? BadgeTone.success : BadgeTone.error,
+            ),
             children: [
-              DropdownButtonFormField<SpeedTestServer>(
-                initialValue: _server,
-                isExpanded: true,
-                items: SpeedTestRepository.servers
-                    .map((s) => DropdownMenuItem(
-                          value: s,
-                          child: Text(
-                            '${s.name} • ${s.region}',
-                            overflow: TextOverflow.ellipsis,
+              if (wifi != null && wifi.isConnected) ...[
+                KeyValueRow(label: 'Wi-Fi SSID', value: wifi.ssid ?? 'Connected (Location/GPS needed for SSID)'),
+                if (wifi.bssid != null) KeyValueRow(label: 'Router BSSID', value: wifi.bssid!, monospace: true),
+                if (wifi.rssiDbm != null) KeyValueRow(label: 'Signal', value: '${wifi.rssiDbm} dBm', monospace: true),
+              ],
+              KeyValueRow(label: 'Local IPv4', value: net?.localIpv4 ?? 'Unavailable', monospace: true),
+              KeyValueRow(label: 'Gateway IP', value: net?.gateway ?? 'Unavailable', monospace: true),
+              const KeyValueRow(label: 'Device MAC', value: 'Restricted by Android OS', copyable: false),
+            ],
+          ),
+          const SizedBox(height: 12),
+          InfoCard(
+            title: 'Live Throughput',
+            trailing: StatusBadge(
+              label: _sample.phase.toUpperCase(),
+              tone: _sample.phase == 'done' ? BadgeTone.success : BadgeTone.info,
+            ),
+            children: [
+              Center(
+                child: Column(
+                  children: [
+                    Text(
+                      liveHeadline,
+                      style: Theme.of(context).textTheme.headlineMedium?.copyWith(
+                            fontFamily: 'monospace',
+                            fontWeight: FontWeight.w800,
+                            color: Theme.of(context).colorScheme.primary,
                           ),
-                        ))
-                    .toList(),
-                onChanged: _running ? null : (s) => setState(() => _server = s ?? _server),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      _sample.phase == 'download'
+                          ? 'Live Download Stream'
+                          : _sample.phase == 'upload'
+                              ? 'Live Upload Stream'
+                              : _sample.phase == 'latency'
+                                  ? 'Measuring Router & Internet Latency...'
+                                  : _sample.phase == 'done'
+                                      ? 'Test Complete'
+                                      : 'Ready to test active connection',
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
+                  ],
+                ),
               ),
-              const SizedBox(height: 8),
-              Text(
-                _server.uploadUrl == null
-                    ? 'Data notice: Transfers ~10–20 MB (Download & Latency only for this CDN).'
-                    : 'Data notice: Transfers ~24 MB per test (Download, Upload & Latency).',
-                style: Theme.of(context).textTheme.bodySmall?.copyWith(color: Theme.of(context).colorScheme.onSurfaceVariant),
-              ),
+              if (_running) ...[
+                const SizedBox(height: 12),
+                LinearProgressIndicator(value: _sample.progressFraction > 0 ? _sample.progressFraction : null),
+              ],
+              if (_dlPoints.length >= 2 || _ulPoints.length >= 2) ...[
+                const SizedBox(height: 14),
+                SizedBox(
+                  height: 140,
+                  child: LineChart(
+                    LineChartData(
+                      minY: 0,
+                      gridData: const FlGridData(show: true, drawVerticalLine: false),
+                      borderData: FlBorderData(show: false),
+                      titlesData: const FlTitlesData(
+                        topTitles: AxisTitles(sideTitles: SideTitles(showTitles: false)),
+                        rightTitles: AxisTitles(sideTitles: SideTitles(showTitles: false)),
+                        bottomTitles: AxisTitles(sideTitles: SideTitles(showTitles: false)),
+                        leftTitles: AxisTitles(sideTitles: SideTitles(showTitles: true, reservedSize: 40)),
+                      ),
+                      lineBarsData: [
+                        if (_dlPoints.length >= 2)
+                          LineChartBarData(
+                            spots: [for (var i = 0; i < _dlPoints.length; i++) FlSpot(i.toDouble(), _dlPoints[i])],
+                            isCurved: true,
+                            dotData: const FlDotData(show: false),
+                            barWidth: 2.5,
+                            color: Theme.of(context).colorScheme.primary,
+                          ),
+                        if (_ulPoints.length >= 2)
+                          LineChartBarData(
+                            spots: [for (var i = 0; i < _ulPoints.length; i++) FlSpot(i.toDouble(), _ulPoints[i])],
+                            isCurved: true,
+                            dotData: const FlDotData(show: false),
+                            barWidth: 2.5,
+                            color: Theme.of(context).colorScheme.secondary,
+                          ),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
               const SizedBox(height: 12),
               Row(
                 children: [
                   Expanded(
                     child: FilledButton.icon(
-                      onPressed: _running ? null : _confirmAndRun,
+                      onPressed: _running || !(net?.isConnected ?? false) ? null : () => _confirmAndRun(net),
                       icon: const Icon(Icons.speed_rounded),
-                      label: Text(_running ? 'Testing (${_progress.phase})...' : 'Start Speed Test'),
+                      label: Text(_running ? 'Testing...' : 'Start Real-Time Test'),
                     ),
                   ),
                   if (_running) ...[
                     const SizedBox(width: 8),
                     OutlinedButton(
                       onPressed: () => _cancelToken?.cancel('Cancelled by user'),
-                      child: const Text('Cancel'),
+                      child: const Text('Stop'),
                     ),
                   ],
                 ],
@@ -147,32 +267,31 @@ class _SpeedTestScreenState extends ConsumerState<SpeedTestScreen> {
           ),
           const SizedBox(height: 12),
           InfoCard(
-            title: 'Measured Results',
-            trailing: StatusBadge(
-              label: _progress.phase.toUpperCase(),
-              tone: _progress.phase == 'done' ? BadgeTone.success : BadgeTone.info,
-            ),
+            title: 'Measured Summary',
             children: [
               KeyValueRow(
-                label: 'Download',
-                value: _progress.downloadMbps != null ? '${_progress.downloadMbps!.toStringAsFixed(2)} Mbps' : '—',
+                label: 'Download (Avg)',
+                value: _sample.downloadAvgMbps != null ? '${_sample.downloadAvgMbps!.toStringAsFixed(2)} Mbps' : '—',
                 monospace: true,
               ),
               KeyValueRow(
-                label: 'Upload',
-                value: _progress.uploadUnsupported
-                    ? 'N/A (DL only)'
-                    : (_progress.uploadMbps != null ? '${_progress.uploadMbps!.toStringAsFixed(2)} Mbps' : '—'),
+                label: 'Upload (Avg)',
+                value: _sample.uploadAvgMbps != null ? '${_sample.uploadAvgMbps!.toStringAsFixed(2)} Mbps' : '—',
                 monospace: true,
               ),
               KeyValueRow(
-                label: 'Latency (RTT)',
-                value: _progress.latencyMs != null ? '${_progress.latencyMs!.toStringAsFixed(1)} ms' : '—',
+                label: 'Router Latency',
+                value: _sample.routerLatencyMs != null ? '${_sample.routerLatencyMs!.toStringAsFixed(1)} ms' : '—',
+                monospace: true,
+              ),
+              KeyValueRow(
+                label: 'Internet Latency',
+                value: _sample.internetLatencyMs != null ? '${_sample.internetLatencyMs!.toStringAsFixed(1)} ms' : '—',
                 monospace: true,
               ),
               KeyValueRow(
                 label: 'Jitter',
-                value: _progress.jitterMs != null ? '${_progress.jitterMs!.toStringAsFixed(1)} ms' : '—',
+                value: _sample.jitterMs != null ? '${_sample.jitterMs!.toStringAsFixed(1)} ms' : '—',
                 monospace: true,
               ),
               KeyValueRow(label: 'Data Transferred', value: '$mbUsed MB', monospace: true),

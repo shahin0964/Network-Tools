@@ -1,241 +1,250 @@
-import 'dart:convert';
+import 'dart:async';
 import 'dart:math';
 import 'dart:typed_data';
 import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/network/dio_client.dart';
+import '../../diagnostics/data/diagnostics_repository.dart';
 
-class SpeedTestServer {
-  const SpeedTestServer({
-    required this.id,
-    required this.name,
-    required this.region,
-    required this.downloadUrl,
-    this.uploadUrl,
-    required this.pingUrl,
-    this.isFastCom = false,
-    this.streams = 2,
-  });
-
-  final String id;
-  final String name;
-  final String region;
-  final String downloadUrl;
-  final String? uploadUrl;
-  final String pingUrl;
-  final bool isFastCom;
-  final int streams;
-}
-
-class SpeedTestProgress {
-  const SpeedTestProgress({
-    required this.phase,
-    this.latencyMs,
+class LiveSpeedSample {
+  const LiveSpeedSample({
+    required this.phase, // idle | latency | download | upload | done
+    this.routerLatencyMs,
+    this.internetLatencyMs,
     this.jitterMs,
-    this.downloadMbps,
-    this.uploadMbps,
-    this.uploadUnsupported = false,
+    this.liveMbps = 0.0,
+    this.downloadAvgMbps,
+    this.uploadAvgMbps,
     this.bytesTransferred = 0,
+    this.progressFraction = 0.0,
   });
 
-  final String phase; // idle | latency | download | upload | done | cancelled
-  final double? latencyMs;
+  final String phase;
+  final double? routerLatencyMs;
+  final double? internetLatencyMs;
   final double? jitterMs;
-  final double? downloadMbps;
-  final double? uploadMbps;
-  final bool uploadUnsupported;
+  final double liveMbps;
+  final double? downloadAvgMbps;
+  final double? uploadAvgMbps;
   final int bytesTransferred;
+  final double progressFraction;
 }
 
 final speedTestRepositoryProvider = Provider<SpeedTestRepository>((ref) {
-  return SpeedTestRepository(ref.watch(dioProvider));
+  return SpeedTestRepository(
+    ref.watch(dioProvider),
+    ref.watch(diagnosticsRepositoryProvider),
+  );
 });
 
 class SpeedTestRepository {
-  SpeedTestRepository(this._dio);
+  SpeedTestRepository(this._dio, this._diagnostics);
 
   final Dio _dio;
+  final DiagnosticsRepository _diagnostics;
 
-  static const List<SpeedTestServer> servers = [
-    SpeedTestServer(
-      id: 'cloudflare',
-      name: 'Cloudflare Global CDN (Standard)',
-      region: 'Global Anycast',
-      downloadUrl: 'https://speed.cloudflare.com/__down?bytes=10000000',
-      uploadUrl: 'https://speed.cloudflare.com/__up',
-      pingUrl: 'https://speed.cloudflare.com/__down?bytes=0',
-      streams: 2,
-    ),
-    SpeedTestServer(
-      id: 'cloudflare_25m',
-      name: 'Cloudflare Global CDN (High-Speed 50MB)',
-      region: 'Global Anycast',
-      downloadUrl: 'https://speed.cloudflare.com/__down?bytes=25000000',
-      uploadUrl: 'https://speed.cloudflare.com/__up',
-      pingUrl: 'https://speed.cloudflare.com/__down?bytes=0',
-      streams: 2,
-    ),
-    SpeedTestServer(
-      id: 'fast_com',
-      name: 'Fast.com / Netflix OCA',
-      region: 'Netflix Edge',
-      downloadUrl: 'https://api.fast.com/netflix/speedtest/v2',
-      uploadUrl: null,
-      pingUrl: 'https://api.fast.com/netflix/speedtest/v2',
-      isFastCom: true,
-      streams: 1,
-    ),
-    SpeedTestServer(
-      id: 'ovh',
-      name: 'OVH Proof (proof.ovh.net)',
-      region: 'France, EU',
-      downloadUrl: 'https://proof.ovh.net/files/10Mb.dat',
-      uploadUrl: null,
-      pingUrl: 'https://proof.ovh.net/files/10Mb.dat',
-      streams: 1,
-    ),
-  ];
+  static const String _pingUrl = 'https://speed.cloudflare.com/__down?bytes=0';
+  static const String _downloadUrl = 'https://speed.cloudflare.com/__down?bytes=25000000';
+  static const String _uploadUrl = 'https://speed.cloudflare.com/__up';
 
-  Future<String> _resolveFastComUrl(CancelToken cancelToken) async {
-    final res = await _dio.get<dynamic>(
-      'https://api.fast.com/netflix/speedtest/v2',
-      queryParameters: {
-        'https': 'true',
-        'token': 'YXNkZmFzZGxmbnNkYWZoYXNkZmhrYWxm',
-        'urlCount': 3,
-      },
-      cancelToken: cancelToken,
-    );
-    final raw = res.data is String ? jsonDecode(res.data as String) : res.data;
-    final map = Map<String, dynamic>.from(raw as Map);
-    final targets = map['targets'] as List<dynamic>? ?? const [];
-    if (targets.isEmpty) {
-      throw Exception('Fast.com returned no edge targets.');
-    }
-    final first = Map<String, dynamic>.from(targets.first as Map);
-    return first['url'] as String;
-  }
-
-  Stream<SpeedTestProgress> runTest({
-    required SpeedTestServer server,
+  /// Runs a 100% real-time speed test on the active network interface:
+  /// 1) Router/Gateway RTT (if available) + Internet RTT & Jitter
+  /// 2) Live streaming Download Mbps (ticked every ~200ms from real received bytes)
+  /// 3) Live streaming Upload Mbps (ticked every ~200ms from real sent bytes)
+  Stream<LiveSpeedSample> runRealtimeTest({
+    String? gatewayIp,
     required CancelToken cancelToken,
-  }) async* {
-    String downloadUrl = server.downloadUrl;
-    String pingUrl = server.pingUrl;
+  }) {
+    final controller = StreamController<LiveSpeedSample>();
 
-    if (server.isFastCom) {
-      downloadUrl = await _resolveFastComUrl(cancelToken);
-      pingUrl = downloadUrl;
-    }
+    () async {
+      try {
+        controller.add(const LiveSpeedSample(phase: 'latency', progressFraction: 0.05));
 
-    // 1. Latency & Jitter (5 HTTPS probes)
-    yield const SpeedTestProgress(phase: 'latency');
-    final rtts = <double>[];
-    for (var i = 0; i < 5; i++) {
-      if (cancelToken.isCancelled) return;
-      final sw = Stopwatch()..start();
-      if (server.id.startsWith('cloudflare')) {
-        await _dio.get<dynamic>(
-          pingUrl,
-          cancelToken: cancelToken,
-          options: Options(responseType: ResponseType.bytes),
+        // 1A. Real Router/Gateway Latency (local Wi-Fi / LAN hop)
+        double? routerMs;
+        if (gatewayIp != null && gatewayIp.isNotEmpty) {
+          try {
+            final ping = await _diagnostics.pingOnce(gatewayIp, 1, timeoutMs: 1200);
+            if (ping.success) {
+              routerMs = ping.rttMs;
+            }
+          } catch (_) {}
+        }
+
+        // 1B. Real Internet Latency & Jitter (5 HTTPS probes)
+        final rtts = <double>[];
+        for (var i = 0; i < 5; i++) {
+          if (cancelToken.isCancelled) {
+            await controller.close();
+            return;
+          }
+          final sw = Stopwatch()..start();
+          await _dio.get<dynamic>(
+            _pingUrl,
+            cancelToken: cancelToken,
+            options: Options(responseType: ResponseType.bytes),
+          );
+          sw.stop();
+          rtts.add(sw.elapsedMicroseconds / 1000.0);
+        }
+
+        final avgLatency = rtts.reduce((a, b) => a + b) / rtts.length;
+        var jitter = 0.0;
+        if (rtts.length > 1) {
+          var diffs = 0.0;
+          for (var i = 1; i < rtts.length; i++) {
+            diffs += (rtts[i] - rtts[i - 1]).abs();
+          }
+          jitter = diffs / (rtts.length - 1);
+        }
+
+        // 2. Real-time Download (25 MB stream with live progress callbacks)
+        controller.add(
+          LiveSpeedSample(
+            phase: 'download',
+            routerLatencyMs: routerMs,
+            internetLatencyMs: avgLatency,
+            jitterMs: jitter,
+            progressFraction: 0.15,
+          ),
         );
-      } else {
-        await _dio.head<dynamic>(
-          pingUrl,
+
+        final dlSw = Stopwatch()..start();
+        var lastTickMs = 0;
+        var lastBytes = 0;
+        var totalDlBytes = 0;
+
+        await _dio.get<List<int>>(
+          _downloadUrl,
           cancelToken: cancelToken,
-          options: Options(headers: const {'Connection': 'close'}),
-        );
-      }
-      sw.stop();
-      rtts.add(sw.elapsedMicroseconds / 1000.0);
-    }
-
-    final avgLatency = rtts.reduce((a, b) => a + b) / rtts.length;
-    double jitter = 0;
-    if (rtts.length > 1) {
-      var diffs = 0.0;
-      for (var i = 1; i < rtts.length; i++) {
-        diffs += (rtts[i] - rtts[i - 1]).abs();
-      }
-      jitter = diffs / (rtts.length - 1);
-    }
-
-    // 2. Download
-    yield SpeedTestProgress(phase: 'download', latencyMs: avgLatency, jitterMs: jitter);
-    var dlBytes = 0;
-    final dlSw = Stopwatch()..start();
-    for (var stream = 0; stream < server.streams; stream++) {
-      if (cancelToken.isCancelled) return;
-      final res = await _dio.get<List<int>>(
-        downloadUrl,
-        cancelToken: cancelToken,
-        options: Options(
-          responseType: ResponseType.bytes,
-          receiveTimeout: const Duration(seconds: 45),
-          headers: {
-            if (server.isFastCom) 'Range': 'bytes=0-15728639',
-            if (!server.id.startsWith('cloudflare')) 'Connection': 'close',
+          options: Options(
+            responseType: ResponseType.bytes,
+            receiveTimeout: const Duration(seconds: 30),
+          ),
+          onReceiveProgress: (received, total) {
+            totalDlBytes = received;
+            final nowMs = dlSw.elapsedMilliseconds;
+            final deltaMs = nowMs - lastTickMs;
+            if (deltaMs >= 180) {
+              final deltaBytes = received - lastBytes;
+              final instMbps = (deltaBytes * 8) / (max(deltaMs, 1) * 1000.0);
+              final avgMbps = (received * 8) / (max(nowMs, 1) * 1000.0);
+              final frac = total > 0 ? 0.15 + 0.45 * (received / total).clamp(0.0, 1.0) : 0.35;
+              lastTickMs = nowMs;
+              lastBytes = received;
+              if (!controller.isClosed) {
+                controller.add(
+                  LiveSpeedSample(
+                    phase: 'download',
+                    routerLatencyMs: routerMs,
+                    internetLatencyMs: avgLatency,
+                    jitterMs: jitter,
+                    liveMbps: instMbps,
+                    downloadAvgMbps: avgMbps,
+                    bytesTransferred: received,
+                    progressFraction: frac,
+                  ),
+                );
+              }
+            }
           },
-        ),
-      );
-      dlBytes += res.data?.length ?? 0;
-      final secs = max(dlSw.elapsedMilliseconds / 1000.0, 0.05);
-      final mbps = (dlBytes * 8) / (secs * 1000000);
-      yield SpeedTestProgress(
-        phase: 'download',
-        latencyMs: avgLatency,
-        jitterMs: jitter,
-        downloadMbps: mbps,
-        bytesTransferred: dlBytes,
-      );
-    }
-    dlSw.stop();
-    final finalDlMbps = (dlBytes * 8) / (max(dlSw.elapsedMilliseconds / 1000.0, 0.05) * 1000000);
+        );
+        dlSw.stop();
+        final finalDlMbps = (totalDlBytes * 8) / (max(dlSw.elapsedMilliseconds, 1) * 1000.0);
 
-    // 3. Upload (4 MB payload if server supports upload)
-    if (server.uploadUrl == null) {
-      yield SpeedTestProgress(
-        phase: 'done',
-        latencyMs: avgLatency,
-        jitterMs: jitter,
-        downloadMbps: finalDlMbps,
-        uploadMbps: null,
-        uploadUnsupported: true,
-        bytesTransferred: dlBytes,
-      );
-      return;
-    }
+        if (cancelToken.isCancelled) {
+          await controller.close();
+          return;
+        }
 
-    yield SpeedTestProgress(
-      phase: 'upload',
-      latencyMs: avgLatency,
-      jitterMs: jitter,
-      downloadMbps: finalDlMbps,
-      bytesTransferred: dlBytes,
-    );
-    final payload = Uint8List(4 * 1024 * 1024);
-    final ulSw = Stopwatch()..start();
-    await _dio.post<dynamic>(
-      server.uploadUrl!,
-      data: Stream.fromIterable([payload]),
-      cancelToken: cancelToken,
-      options: Options(
-        sendTimeout: const Duration(seconds: 45),
-        receiveTimeout: const Duration(seconds: 45),
-        headers: {Headers.contentLengthHeader: payload.length},
-      ),
-    );
-    ulSw.stop();
-    final finalUlMbps = (payload.length * 8) / (max(ulSw.elapsedMilliseconds / 1000.0, 0.05) * 1000000);
+        // 3. Real-time Upload (8 MB stream with live send progress)
+        controller.add(
+          LiveSpeedSample(
+            phase: 'upload',
+            routerLatencyMs: routerMs,
+            internetLatencyMs: avgLatency,
+            jitterMs: jitter,
+            downloadAvgMbps: finalDlMbps,
+            bytesTransferred: totalDlBytes,
+            progressFraction: 0.60,
+          ),
+        );
 
-    yield SpeedTestProgress(
-      phase: 'done',
-      latencyMs: avgLatency,
-      jitterMs: jitter,
-      downloadMbps: finalDlMbps,
-      uploadMbps: finalUlMbps,
-      bytesTransferred: dlBytes + payload.length,
-    );
+        const uploadSize = 8 * 1024 * 1024;
+        final payload = Uint8List(uploadSize);
+        final ulSw = Stopwatch()..start();
+        var lastUlTickMs = 0;
+        var lastUlBytes = 0;
+        var totalUlBytes = 0;
+
+        await _dio.post<dynamic>(
+          _uploadUrl,
+          data: Stream.fromIterable([payload]),
+          cancelToken: cancelToken,
+          options: Options(
+            sendTimeout: const Duration(seconds: 30),
+            receiveTimeout: const Duration(seconds: 30),
+            headers: {Headers.contentLengthHeader: payload.length},
+          ),
+          onSendProgress: (sent, total) {
+            totalUlBytes = sent;
+            final nowMs = ulSw.elapsedMilliseconds;
+            final deltaMs = nowMs - lastUlTickMs;
+            if (deltaMs >= 180) {
+              final deltaBytes = sent - lastUlBytes;
+              final instMbps = (deltaBytes * 8) / (max(deltaMs, 1) * 1000.0);
+              final avgMbps = (sent * 8) / (max(nowMs, 1) * 1000.0);
+              final frac = total > 0 ? 0.60 + 0.40 * (sent / total).clamp(0.0, 1.0) : 0.80;
+              lastUlTickMs = nowMs;
+              lastUlBytes = sent;
+              if (!controller.isClosed) {
+                controller.add(
+                  LiveSpeedSample(
+                    phase: 'upload',
+                    routerLatencyMs: routerMs,
+                    internetLatencyMs: avgLatency,
+                    jitterMs: jitter,
+                    liveMbps: instMbps,
+                    downloadAvgMbps: finalDlMbps,
+                    uploadAvgMbps: avgMbps,
+                    bytesTransferred: totalDlBytes + sent,
+                    progressFraction: frac,
+                  ),
+                );
+              }
+            }
+          },
+        );
+        ulSw.stop();
+        final finalUlMbps = (max(totalUlBytes, uploadSize) * 8) / (max(ulSw.elapsedMilliseconds, 1) * 1000.0);
+
+        if (!controller.isClosed) {
+          controller.add(
+            LiveSpeedSample(
+              phase: 'done',
+              routerLatencyMs: routerMs,
+              internetLatencyMs: avgLatency,
+              jitterMs: jitter,
+              liveMbps: 0.0,
+              downloadAvgMbps: finalDlMbps,
+              uploadAvgMbps: finalUlMbps,
+              bytesTransferred: totalDlBytes + uploadSize,
+              progressFraction: 1.0,
+            ),
+          );
+        }
+      } catch (e) {
+        if (!controller.isClosed) {
+          controller.addError(e);
+        }
+      } finally {
+        if (!controller.isClosed) {
+          await controller.close();
+        }
+      }
+    }();
+
+    return controller.stream;
   }
 }
