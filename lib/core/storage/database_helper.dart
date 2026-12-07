@@ -12,7 +12,7 @@ class DatabaseHelper {
   static final DatabaseHelper instance = DatabaseHelper._();
 
   static const _dbName = 'network_tools.db';
-  static const _dbVersion = 2;
+  static const _dbVersion = 3;
 
   Database? _db;
 
@@ -26,10 +26,14 @@ class DatabaseHelper {
       onCreate: (db, version) async {
         await _createV1Tables(db);
         await _createV2Tables(db);
+        await _createV3Tables(db);
       },
       onUpgrade: (db, oldVersion, newVersion) async {
         if (oldVersion < 2) {
           await _createV2Tables(db);
+        }
+        if (oldVersion < 3) {
+          await _createV3Tables(db);
         }
       },
     );
@@ -85,10 +89,23 @@ class DatabaseHelper {
     );
   }
 
+  Future<void> _createV3Tables(Database db) async {
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS lan_networks (
+        cidr TEXT PRIMARY KEY,
+        ssid TEXT,
+        gateway TEXT,
+        hosts_found INTEGER NOT NULL DEFAULT 0,
+        last_scanned_at INTEGER NOT NULL
+      )
+    ''');
+  }
+
   Future<void> clearAllHistory() async {
     final db = await database;
     await db.delete('diagnostic_history');
     await db.delete('monitor_events');
     await db.delete('vpn_sessions');
+    await db.delete('lan_networks');
   }
 }

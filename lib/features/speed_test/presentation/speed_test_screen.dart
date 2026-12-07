@@ -118,6 +118,14 @@ class _SpeedTestScreenState extends ConsumerState<SpeedTestScreen> {
     }
   }
 
+  String _formatSpeedPair(double mbps) {
+    final mbPerSec = mbps / 8.0;
+    final byteUnit = mbPerSec >= 1.0
+        ? '${mbPerSec.toStringAsFixed(2)} MB/s'
+        : '${(mbPerSec * 1024).toStringAsFixed(0)} KB/s';
+    return '${mbps.toStringAsFixed(2)} Mbps ($byteUnit)';
+  }
+
   @override
   Widget build(BuildContext context) {
     final activeAsync = ref.watch(_activeNetworkProvider);
@@ -126,12 +134,20 @@ class _SpeedTestScreenState extends ConsumerState<SpeedTestScreen> {
     final mbUsed = (_sample.bytesTransferred / (1024 * 1024)).toStringAsFixed(1);
 
     final String liveHeadline;
+    final String liveByteSub;
     if (_sample.phase == 'download' || _sample.phase == 'upload') {
       liveHeadline = '${_sample.liveMbps.toStringAsFixed(2)} Mbps';
+      final mbs = _sample.liveMbps / 8.0;
+      liveByteSub = mbs >= 1.0
+          ? '${mbs.toStringAsFixed(2)} MB/s'
+          : '${(mbs * 1024).toStringAsFixed(0)} KB/s';
     } else if (_sample.phase == 'done' && _sample.downloadAvgMbps != null) {
       liveHeadline = '${_sample.downloadAvgMbps!.toStringAsFixed(2)} Mbps';
+      final mbs = _sample.downloadAvgMbps! / 8.0;
+      liveByteSub = '${mbs.toStringAsFixed(2)} MB/s avg';
     } else {
       liveHeadline = '0.00 Mbps';
+      liveByteSub = '0 KB/s';
     }
 
     return Scaffold(
@@ -182,6 +198,14 @@ class _SpeedTestScreenState extends ConsumerState<SpeedTestScreen> {
                             fontFamily: 'monospace',
                             fontWeight: FontWeight.w800,
                             color: Theme.of(context).colorScheme.primary,
+                          ),
+                    ),
+                    Text(
+                      liveByteSub,
+                      style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                            fontFamily: 'monospace',
+                            color: Theme.of(context).colorScheme.secondary,
+                            fontWeight: FontWeight.w700,
                           ),
                     ),
                     const SizedBox(height: 4),
@@ -272,12 +296,12 @@ class _SpeedTestScreenState extends ConsumerState<SpeedTestScreen> {
             children: [
               KeyValueRow(
                 label: 'Download (Avg)',
-                value: _sample.downloadAvgMbps != null ? '${_sample.downloadAvgMbps!.toStringAsFixed(2)} Mbps' : '—',
+                value: _sample.downloadAvgMbps != null ? _formatSpeedPair(_sample.downloadAvgMbps!) : '—',
                 monospace: true,
               ),
               KeyValueRow(
                 label: 'Upload (Avg)',
-                value: _sample.uploadAvgMbps != null ? '${_sample.uploadAvgMbps!.toStringAsFixed(2)} Mbps' : '—',
+                value: _sample.uploadAvgMbps != null ? _formatSpeedPair(_sample.uploadAvgMbps!) : '—',
                 monospace: true,
               ),
               KeyValueRow(

@@ -4,8 +4,10 @@ import 'package:go_router/go_router.dart';
 import '../../features/cellular/presentation/cellular_screen.dart';
 import '../../features/dashboard/presentation/home_screen.dart';
 import '../../features/diagnostics/presentation/dns_tools_screen.dart';
+import '../../features/diagnostics/presentation/geoping_screen.dart';
 import '../../features/diagnostics/presentation/http_tls_screen.dart';
 import '../../features/diagnostics/presentation/ping_traceroute_screen.dart';
+import '../../features/diagnostics/presentation/service_latency_screen.dart';
 import '../../features/diagnostics/presentation/whois_screen.dart';
 import '../../features/history/presentation/history_screen.dart';
 import '../../features/lan_scanner/presentation/lan_scanner_screen.dart';
@@ -42,6 +44,8 @@ final appRouterProvider = Provider<GoRouter>((ref) {
                   GoRoute(path: 'wifi', builder: (_, __) => const WifiScreen()),
                   GoRoute(path: 'cellular', builder: (_, __) => const CellularScreen()),
                   GoRoute(path: 'ping', builder: (_, __) => const PingTracerouteScreen()),
+                  GoRoute(path: 'service-latency', builder: (_, __) => const ServiceLatencyScreen()),
+                  GoRoute(path: 'geoping', builder: (_, __) => const GeoPingScreen()),
                   GoRoute(path: 'dns', builder: (_, __) => const DnsToolsScreen()),
                   GoRoute(path: 'whois', builder: (_, __) => const WhoisScreen()),
                   GoRoute(path: 'http-tls', builder: (_, __) => const HttpTlsScreen()),

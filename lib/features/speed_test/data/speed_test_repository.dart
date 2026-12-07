@@ -52,10 +52,8 @@ class SpeedTestRepository {
   static const int _downloadStreams = 4;
   static const int _uploadStreams = 3;
 
-  /// Runs a 100% real-time, time-based multi-stream speed test:
-  /// 1) Router/Gateway RTT + Internet RTT & Jitter
-  /// 2) 10-second 4-stream parallel Download (sampled every 200ms)
-  /// 3) 8-second 3-stream parallel Upload (sampled every 200ms)
+  /// Runs a 100% real-time, time-based multi-stream speed test with a 1-second sliding window
+  /// for smooth, accurate Mbps and MB/s readings.
   Stream<LiveSpeedSample> runRealtimeTest({
     String? gatewayIp,
     required CancelToken cancelToken,
@@ -78,9 +76,9 @@ class SpeedTestRepository {
           } catch (_) {}
         }
 
-        // 1B. Real Internet Latency & Jitter (5 HTTPS probes)
+        // 1B. Real Internet Latency & Jitter (6 HTTPS probes, discard first TLS handshake warmup)
         final rtts = <double>[];
-        for (var i = 0; i < 5; i++) {
+        for (var i = 0; i < 6; i++) {
           if (cancelToken.isCancelled) {
             await controller.close();
             return;
@@ -92,7 +90,9 @@ class SpeedTestRepository {
             options: Options(responseType: ResponseType.bytes),
           );
           sw.stop();
-          rtts.add(sw.elapsedMicroseconds / 1000.0);
+          if (i > 0) {
+            rtts.add(sw.elapsedMicroseconds / 1000.0);
+          }
         }
 
         final avgLatency = rtts.reduce((a, b) => a + b) / rtts.length;
@@ -105,11 +105,10 @@ class SpeedTestRepository {
           jitter = diffs / (rtts.length - 1);
         }
 
-        // 2. Time-based 10s Multi-Stream Download
+        // 2. Time-based 10s Multi-Stream Download (ResponseType.stream + 1s sliding window)
         final dlSw = Stopwatch()..start();
         var dlTotalBytes = 0;
-        var dlLastTickBytes = 0;
-        var dlLastTickMs = 0;
+        final dlHistory = <({int ms, int bytes})>[];
         final dlStopToken = CancelToken();
         cancelToken.whenCancel.then((_) {
           if (!dlStopToken.isCancelled) dlStopToken.cancel('User cancelled');
@@ -122,12 +121,14 @@ class SpeedTestRepository {
             t.cancel();
             return;
           }
-          final deltaMs = max(elapsed - dlLastTickMs, 1);
-          final deltaBytes = max(dlTotalBytes - dlLastTickBytes, 0);
-          final instMbps = (deltaBytes * 8) / (deltaMs * 1000.0);
+          dlHistory.add((ms: elapsed, bytes: dlTotalBytes));
+          while (dlHistory.length > 1 && elapsed - dlHistory.first.ms > 1000) {
+            dlHistory.removeAt(0);
+          }
+          final winMs = max(elapsed - dlHistory.first.ms, 1);
+          final winBytes = max(dlTotalBytes - dlHistory.first.bytes, 0);
+          final liveMbps = (winBytes * 8) / (winMs * 1000.0);
           final avgMbps = (dlTotalBytes * 8) / (max(elapsed, 1) * 1000.0);
-          dlLastTickBytes = dlTotalBytes;
-          dlLastTickMs = elapsed;
 
           if (!controller.isClosed) {
             controller.add(
@@ -136,7 +137,7 @@ class SpeedTestRepository {
                 routerLatencyMs: routerMs,
                 internetLatencyMs: avgLatency,
                 jitterMs: jitter,
-                liveMbps: instMbps,
+                liveMbps: liveMbps,
                 downloadAvgMbps: avgMbps,
                 bytesTransferred: dlTotalBytes,
                 progressFraction: 0.10 + 0.45 * (elapsed / _downloadDurationMs).clamp(0.0, 1.0),
@@ -147,23 +148,22 @@ class SpeedTestRepository {
 
         Future<void> runDlWorker() async {
           while (!dlStopToken.isCancelled && dlSw.elapsedMilliseconds < _downloadDurationMs) {
-            var workerLastReceived = 0;
             try {
-              await _dio.get<List<int>>(
+              final res = await _dio.get<ResponseBody>(
                 _downloadUrl,
                 cancelToken: dlStopToken,
                 options: Options(
-                  responseType: ResponseType.bytes,
+                  responseType: ResponseType.stream,
                   receiveTimeout: const Duration(seconds: 15),
                 ),
-                onReceiveProgress: (received, _) {
-                  final delta = received - workerLastReceived;
-                  if (delta > 0) {
-                    dlTotalBytes += delta;
-                    workerLastReceived = received;
-                  }
-                },
               );
+              final stream = res.data?.stream;
+              if (stream != null) {
+                await for (final chunk in stream) {
+                  if (dlStopToken.isCancelled) break;
+                  dlTotalBytes += chunk.length;
+                }
+              }
             } on DioException catch (e) {
               if (CancelToken.isCancel(e)) break;
             } catch (_) {
@@ -182,11 +182,10 @@ class SpeedTestRepository {
           return;
         }
 
-        // 3. Time-based 8s Multi-Stream Upload
+        // 3. Time-based 8s Multi-Stream Upload (1s sliding window)
         final ulSw = Stopwatch()..start();
         var ulTotalBytes = 0;
-        var ulLastTickBytes = 0;
-        var ulLastTickMs = 0;
+        final ulHistory = <({int ms, int bytes})>[];
         final ulStopToken = CancelToken();
         cancelToken.whenCancel.then((_) {
           if (!ulStopToken.isCancelled) ulStopToken.cancel('User cancelled');
@@ -200,12 +199,14 @@ class SpeedTestRepository {
             t.cancel();
             return;
           }
-          final deltaMs = max(elapsed - ulLastTickMs, 1);
-          final deltaBytes = max(ulTotalBytes - ulLastTickBytes, 0);
-          final instMbps = (deltaBytes * 8) / (deltaMs * 1000.0);
+          ulHistory.add((ms: elapsed, bytes: ulTotalBytes));
+          while (ulHistory.length > 1 && elapsed - ulHistory.first.ms > 1000) {
+            ulHistory.removeAt(0);
+          }
+          final winMs = max(elapsed - ulHistory.first.ms, 1);
+          final winBytes = max(ulTotalBytes - ulHistory.first.bytes, 0);
+          final liveMbps = (winBytes * 8) / (winMs * 1000.0);
           final avgMbps = (ulTotalBytes * 8) / (max(elapsed, 1) * 1000.0);
-          ulLastTickBytes = ulTotalBytes;
-          ulLastTickMs = elapsed;
 
           if (!controller.isClosed) {
             controller.add(
@@ -214,7 +215,7 @@ class SpeedTestRepository {
                 routerLatencyMs: routerMs,
                 internetLatencyMs: avgLatency,
                 jitterMs: jitter,
-                liveMbps: instMbps,
+                liveMbps: liveMbps,
                 downloadAvgMbps: finalDlMbps,
                 uploadAvgMbps: avgMbps,
                 bytesTransferred: dlTotalBytes + ulTotalBytes,

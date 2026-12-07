@@ -85,11 +85,83 @@ class TlsCertificateResult {
   final String sha1Fingerprint;
 }
 
+class IpGeoTag {
+  const IpGeoTag({
+    required this.ip,
+    required this.flag,
+    required this.country,
+    this.isp,
+  });
+
+  final String ip;
+  final String flag;
+  final String country;
+  final String? isp;
+
+  String get displayLabel =>
+      isp != null && isp!.isNotEmpty ? '$flag $country ($isp)' : '$flag $country';
+}
+
 class DiagnosticsRepository {
   DiagnosticsRepository(this._native, this._dio);
 
   final NativeChannelService _native;
   final Dio _dio;
+  final Map<String, IpGeoTag> _geoCache = {};
+
+  static String countryCodeToFlag(String? code) {
+    if (code == null || code.length != 2) return '🌐';
+    final upper = code.toUpperCase();
+    final a = upper.codeUnitAt(0);
+    final b = upper.codeUnitAt(1);
+    if (a < 65 || a > 90 || b < 65 || b > 90) return '🌐';
+    return String.fromCharCode(0x1F1E6 + a - 65) +
+        String.fromCharCode(0x1F1E6 + b - 65);
+  }
+
+  static bool _isPrivateOrLocalIp(String ip) {
+    final addr = InternetAddress.tryParse(ip);
+    if (addr == null) return false;
+    if (addr.isLoopback || addr.isLinkLocal) return true;
+    if (addr.type == InternetAddressType.IPv4) {
+      final b = addr.rawAddress;
+      if (b[0] == 10) return true;
+      if (b[0] == 172 && b[1] >= 16 && b[1] <= 31) return true;
+      if (b[0] == 192 && b[1] == 168) return true;
+    }
+    return false;
+  }
+
+  /// Resolves country flag and ISP for an IP address (cached in-memory per IP).
+  Future<IpGeoTag?> lookupIpGeoTag(String ip) async {
+    final clean = ip.trim();
+    if (clean.isEmpty) return null;
+    if (_geoCache.containsKey(clean)) return _geoCache[clean];
+    if (_isPrivateOrLocalIp(clean)) {
+      const localTag = IpGeoTag(ip: '', flag: '🏠', country: 'Local LAN');
+      _geoCache[clean] = localTag;
+      return localTag;
+    }
+    try {
+      final res = await _dio.get<Map<String, dynamic>>('https://ipwho.is/$clean');
+      final data = res.data;
+      if (data != null && data['success'] == true) {
+        final code = data['country_code'] as String?;
+        final country = (data['country'] as String?) ?? 'Unknown';
+        final conn = data['connection'] as Map<String, dynamic>?;
+        final isp = conn?['isp'] as String?;
+        final tag = IpGeoTag(
+          ip: clean,
+          flag: countryCodeToFlag(code),
+          country: country,
+          isp: isp,
+        );
+        _geoCache[clean] = tag;
+        return tag;
+      }
+    } catch (_) {}
+    return null;
+  }
 
   Future<PingSample> pingOnce(String host, int seq, {int timeoutMs = 2000, int? ttl}) async {
     final m = await _native.invokeMap('pingOnce', {

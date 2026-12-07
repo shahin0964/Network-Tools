@@ -1,9 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:intl/intl.dart';
 import '../../../core/widgets/info_card.dart';
 import '../../../core/widgets/status_badge.dart';
 import '../../history/data/history_repository.dart';
 import '../../network_info/data/network_info_repository.dart';
+import '../../wifi/data/wifi_repository.dart';
 import '../data/lan_repository.dart';
 
 class LanScannerScreen extends ConsumerStatefulWidget {
@@ -21,21 +23,38 @@ class _LanScannerScreenState extends ConsumerState<LanScannerScreen> {
   int _scanned = 0;
   int _total = 0;
   final List<LanHostResult> _found = [];
+  List<UpnpDevice> _upnpDevices = [];
+  List<SavedLanNetwork> _savedNetworks = [];
   String? _gateway;
+  String? _activeSsid;
   String? _error;
 
   @override
   void initState() {
     super.initState();
     _prefillFromActiveNetwork();
+    _loadSavedNetworks();
+  }
+
+  Future<void> _loadSavedNetworks() async {
+    try {
+      final list = await ref.read(lanRepositoryProvider).fetchSavedNetworks();
+      if (mounted) setState(() => _savedNetworks = list);
+    } catch (_) {}
   }
 
   Future<void> _prefillFromActiveNetwork() async {
     try {
       final info = await ref.read(networkInfoRepositoryProvider).fetchFullSnapshot();
+      String? ssid;
+      try {
+        final wifi = await ref.read(wifiRepositoryProvider).getConnectionDetails();
+        ssid = wifi.ssid;
+      } catch (_) {}
       if (!mounted) return;
       setState(() {
         _gateway = info.gateway;
+        _activeSsid = ssid;
         if (info.localIpv4 != null) {
           final parts = info.localIpv4!.split('.');
           if (parts.length == 4) {
@@ -61,11 +80,13 @@ class _LanScannerScreenState extends ConsumerState<LanScannerScreen> {
       _scanned = 0;
       _total = 0;
       _found.clear();
+      _upnpDevices = [];
       _error = null;
     });
 
     try {
       final repo = ref.read(lanRepositoryProvider);
+      final upnpFuture = repo.discoverUpnpDevices();
       await for (final evt in repo.scanRange(
         cidr: _cidrCtrl.text.trim(),
         timeoutMs: 350,
@@ -78,6 +99,16 @@ class _LanScannerScreenState extends ConsumerState<LanScannerScreen> {
           if (evt.found != null) _found.add(evt.found!);
         });
       }
+      final upnp = await upnpFuture;
+      if (mounted) setState(() => _upnpDevices = upnp);
+
+      await repo.saveScannedNetwork(
+        cidr: _cidrCtrl.text.trim(),
+        ssid: _activeSsid,
+        gateway: _gateway,
+        hostsFound: _found.length,
+      );
+      await _loadSavedNetworks();
       await ref.read(historyRepositoryProvider).record(
         toolType: 'LAN Scan',
         target: _cidrCtrl.text.trim(),
@@ -173,6 +204,39 @@ class _LanScannerScreenState extends ConsumerState<LanScannerScreen> {
                   ),
             ],
           ),
+          const SizedBox(height: 12),
+          InfoCard(
+            title: 'UPnP / SSDP Devices (${_upnpDevices.length})',
+            children: [
+              if (_upnpDevices.isEmpty)
+                const Text('Run LAN scan to discover UPnP / smart devices.')
+              else
+                for (final u in _upnpDevices)
+                  ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    dense: true,
+                    title: Text(u.ip, style: const TextStyle(fontFamily: 'monospace', fontWeight: FontWeight.w700)),
+                    subtitle: Text(u.server, maxLines: 2, overflow: TextOverflow.ellipsis),
+                  ),
+            ],
+          ),
+          if (_savedNetworks.isNotEmpty) ...[
+            const SizedBox(height: 12),
+            InfoCard(
+              title: 'Previous Networks',
+              children: [
+                for (final net in _savedNetworks)
+                  ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    dense: true,
+                    title: Text(net.ssid ?? net.cidr, style: const TextStyle(fontWeight: FontWeight.w600)),
+                    subtitle: Text('${net.cidr} • ${net.hostsFound} hosts'),
+                    trailing: Text(DateFormat('MMM d').format(net.lastScannedAt)),
+                    onTap: () => setState(() => _cidrCtrl.text = net.cidr),
+                  ),
+              ],
+            ),
+          ],
           const SizedBox(height: 12),
           InfoCard(
             title: 'Wake-on-LAN (Magic Packet)',

@@ -21,6 +21,8 @@ class _PingTracerouteScreenState extends ConsumerState<PingTracerouteScreen> {
   bool _running = false;
   bool _cancelRequested = false;
   final List<String> _lines = [];
+  final List<PingSample> _pingSamples = [];
+  IpGeoTag? _targetGeo;
   String? _error;
 
   // Per-tool configurable probe settings (accessible via top-right 3-dot button)
@@ -165,6 +167,8 @@ class _PingTracerouteScreenState extends ConsumerState<PingTracerouteScreen> {
       _running = true;
       _cancelRequested = false;
       _lines.clear();
+      _pingSamples.clear();
+      _targetGeo = null;
       _error = null;
     });
 
@@ -179,13 +183,21 @@ class _PingTracerouteScreenState extends ConsumerState<PingTracerouteScreen> {
         var seq = 1;
         while (!_cancelRequested && mounted && (pingCount == 0 || seq <= pingCount)) {
           final sample = await repo.pingOnce(host, seq, timeoutMs: timeoutMs);
+          if (_targetGeo == null && sample.ip.isNotEmpty) {
+            final geo = await repo.lookupIpGeoTag(sample.ip);
+            if (mounted && geo != null) {
+              setState(() => _targetGeo = geo);
+            }
+          }
           if (!mounted) break;
+          final flagPrefix = _targetGeo != null ? '${_targetGeo!.flag} ' : '';
           setState(() {
+            _pingSamples.add(sample);
             if (sample.success && sample.rttMs != null) {
               rtts.add(sample.rttMs!);
-              _lines.add('seq=$seq ${sample.ip} [${sample.method}] time=${sample.rttMs!.toStringAsFixed(2)} ms');
+              _lines.add('seq=$seq $flagPrefix${sample.ip} [${sample.method}] time=${sample.rttMs!.toStringAsFixed(2)} ms');
             } else {
-              _lines.add('seq=$seq ${sample.ip} [${sample.method}] FAILED (${sample.error ?? "timeout"})');
+              _lines.add('seq=$seq $flagPrefix${sample.ip} [${sample.method}] FAILED (${sample.error ?? "timeout"})');
             }
           });
           if ((pingCount == 0 || seq < pingCount) && !_cancelRequested) {
@@ -230,10 +242,15 @@ class _PingTracerouteScreenState extends ConsumerState<PingTracerouteScreen> {
         for (var ttl = 1; ttl <= _maxHops; ttl++) {
           if (_cancelRequested || !mounted) break;
           final sample = await repo.pingOnce(host, ttl, timeoutMs: timeoutMs, ttl: ttl);
+          IpGeoTag? hopGeo;
+          if (sample.success && sample.ip.isNotEmpty) {
+            hopGeo = await repo.lookupIpGeoTag(sample.ip);
+          }
           if (!mounted) break;
+          final hopFlag = hopGeo != null ? '${hopGeo.flag} ' : '';
           setState(() {
             if (sample.success) {
-              _lines.add('$ttl  ${sample.ip}  ${sample.rttMs?.toStringAsFixed(2) ?? "?"} ms');
+              _lines.add('$ttl  $hopFlag${sample.ip}  ${sample.rttMs?.toStringAsFixed(2) ?? "?"} ms');
             } else {
               _lines.add('$ttl  *  (${sample.error ?? "timeout / OS-restricted"})');
             }
@@ -345,8 +362,13 @@ class _PingTracerouteScreenState extends ConsumerState<PingTracerouteScreen> {
           const SizedBox(height: 16),
           InfoCard(
             title: 'Output',
+            trailing: _targetGeo != null
+                ? StatusBadge(label: _targetGeo!.displayLabel, tone: BadgeTone.info)
+                : null,
             children: [
-              if (_lines.isEmpty)
+              if (_mode == 'ping' && _pingSamples.isNotEmpty)
+                _buildPingTable()
+              else if (_lines.isEmpty)
                 const Text('No output yet.')
               else
                 SelectableText(
@@ -355,8 +377,114 @@ class _PingTracerouteScreenState extends ConsumerState<PingTracerouteScreen> {
                 ),
             ],
           ),
+          if (_mode == 'ping' && _pingSamples.isNotEmpty) ...[
+            const SizedBox(height: 12),
+            _buildPingStatsCard(),
+          ],
         ],
       ),
+    );
+  }
+
+  Widget _buildPingTable() {
+    final flag = _targetGeo != null ? '${_targetGeo!.flag} ' : '';
+    return Column(
+      children: [
+        Padding(
+          padding: const EdgeInsets.only(bottom: 6),
+          child: Row(
+            children: [
+              Expanded(flex: 5, child: Text('FROM', style: Theme.of(context).textTheme.labelSmall)),
+              Expanded(flex: 2, child: Text('METHOD', style: Theme.of(context).textTheme.labelSmall)),
+              Expanded(flex: 1, child: Text('SEQ', style: Theme.of(context).textTheme.labelSmall, textAlign: TextAlign.end)),
+              Expanded(flex: 2, child: Text('RTT', style: Theme.of(context).textTheme.labelSmall, textAlign: TextAlign.end)),
+            ],
+          ),
+        ),
+        const Divider(height: 1),
+        for (final s in _pingSamples)
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 6),
+            child: Row(
+              children: [
+                Expanded(
+                  flex: 5,
+                  child: Text(
+                    '$flag${s.ip}',
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontFamily: 'monospace', fontSize: 12, fontWeight: FontWeight.w600),
+                  ),
+                ),
+                Expanded(
+                  flex: 2,
+                  child: Text(
+                    s.method,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontFamily: 'monospace', fontSize: 11),
+                  ),
+                ),
+                Expanded(
+                  flex: 1,
+                  child: Text(
+                    '${s.seq}',
+                    textAlign: TextAlign.end,
+                    style: const TextStyle(fontFamily: 'monospace', fontSize: 12),
+                  ),
+                ),
+                Expanded(
+                  flex: 2,
+                  child: Text(
+                    s.success && s.rttMs != null ? '${s.rttMs!.toStringAsFixed(1)} ms' : 'ERR',
+                    textAlign: TextAlign.end,
+                    style: TextStyle(
+                      fontFamily: 'monospace',
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                      color: s.success ? const Color(0xFF198038) : Theme.of(context).colorScheme.error,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+      ],
+    );
+  }
+
+  Widget _buildPingStatsCard() {
+    final sent = _pingSamples.length;
+    final rtts = _pingSamples.where((s) => s.success && s.rttMs != null).map((s) => s.rttMs!).toList();
+    final recv = rtts.length;
+    final loss = sent == 0 ? 0.0 : ((sent - recv) * 100.0) / sent;
+    final min = rtts.isEmpty ? null : rtts.reduce((a, b) => a < b ? a : b);
+    final max = rtts.isEmpty ? null : rtts.reduce((a, b) => a > b ? a : b);
+    final avg = rtts.isEmpty ? null : rtts.reduce((a, b) => a + b) / rtts.length;
+    double? jitter;
+    if (rtts.length > 1) {
+      var diffs = 0.0;
+      for (var i = 1; i < rtts.length; i++) {
+        diffs += (rtts[i] - rtts[i - 1]).abs();
+      }
+      jitter = diffs / (rtts.length - 1);
+    }
+
+    return InfoCard(
+      title: 'Statistics',
+      children: [
+        KeyValueRow(label: 'Sent / Recv', value: '$sent / $recv (${loss.toStringAsFixed(0)}% loss)', monospace: true),
+        KeyValueRow(
+          label: 'Min / Avg / Max',
+          value: min != null
+              ? '${min.toStringAsFixed(1)} / ${avg!.toStringAsFixed(1)} / ${max!.toStringAsFixed(1)} ms'
+              : '—',
+          monospace: true,
+        ),
+        KeyValueRow(
+          label: 'Jitter (MDEV)',
+          value: jitter != null ? '${jitter.toStringAsFixed(2)} ms' : '—',
+          monospace: true,
+        ),
+      ],
     );
   }
 }

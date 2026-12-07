@@ -51,9 +51,23 @@ class _ToolsScreenState extends State<ToolsScreen> {
     ),
     ToolItem(
       title: 'Ping, TCP & Traceroute',
-      subtitle: 'ICMP echo, TCP connect & hop probe',
+      subtitle: 'ICMP table, TCP connect & hop probe',
       icon: Icons.network_ping_rounded,
       route: '/tools/ping',
+      category: 'Diagnostics',
+    ),
+    ToolItem(
+      title: 'Service Latency Monitor',
+      subtitle: 'Live 2s ping/HTTPS board for key services',
+      icon: Icons.monitor_heart_outlined,
+      route: '/tools/service-latency',
+      category: 'Diagnostics',
+    ),
+    ToolItem(
+      title: 'GeoPing',
+      subtitle: 'Country flag, ISP, ASN & RTT check',
+      icon: Icons.pin_drop_rounded,
+      route: '/tools/geoping',
       category: 'Diagnostics',
     ),
     ToolItem(
@@ -140,8 +154,15 @@ class _ToolsScreenState extends State<ToolsScreen> {
                 final tool = filtered[index];
                 return Card(
                   child: ListTile(
-                    leading: CircleAvatar(
-                      backgroundColor: Theme.of(context).colorScheme.primary.withValues(alpha: 0.12),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
+                    contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+                    leading: Container(
+                      width: 44,
+                      height: 44,
+                      decoration: BoxDecoration(
+                        color: Theme.of(context).colorScheme.primary.withValues(alpha: 0.12),
+                        borderRadius: BorderRadius.circular(14),
+                      ),
                       child: Icon(tool.icon, color: Theme.of(context).colorScheme.primary),
                     ),
                     title: Text(tool.title, style: const TextStyle(fontWeight: FontWeight.w600)),

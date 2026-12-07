@@ -1,8 +1,39 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:sqflite/sqflite.dart';
+import '../../../core/storage/database_helper.dart';
 import '../../../core/utils/ip_utils.dart';
+
+class UpnpDevice {
+  const UpnpDevice({
+    required this.ip,
+    required this.server,
+    required this.location,
+  });
+
+  final String ip;
+  final String server;
+  final String location;
+}
+
+class SavedLanNetwork {
+  const SavedLanNetwork({
+    required this.cidr,
+    this.ssid,
+    this.gateway,
+    required this.hostsFound,
+    required this.lastScannedAt,
+  });
+
+  final String cidr;
+  final String? ssid;
+  final String? gateway;
+  final int hostsFound;
+  final DateTime lastScannedAt;
+}
 
 class LanHostResult {
   const LanHostResult({
@@ -18,10 +49,98 @@ class LanHostResult {
   final List<int> openPorts;
 }
 
-final lanRepositoryProvider = Provider<LanRepository>((ref) => LanRepository());
+final lanRepositoryProvider = Provider<LanRepository>(
+  (ref) => LanRepository(ref.watch(databaseHelperProvider)),
+);
 
 class LanRepository {
+  LanRepository(this._dbHelper);
+
+  final DatabaseHelper _dbHelper;
   static const List<int> _probePorts = [80, 443, 22, 445, 53, 8080];
+
+  Future<void> saveScannedNetwork({
+    required String cidr,
+    String? ssid,
+    String? gateway,
+    required int hostsFound,
+  }) async {
+    final db = await _dbHelper.database;
+    await db.insert(
+      'lan_networks',
+      {
+        'cidr': cidr,
+        'ssid': ssid,
+        'gateway': gateway,
+        'hosts_found': hostsFound,
+        'last_scanned_at': DateTime.now().millisecondsSinceEpoch,
+      },
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
+  }
+
+  Future<List<SavedLanNetwork>> fetchSavedNetworks() async {
+    final db = await _dbHelper.database;
+    final rows = await db.query('lan_networks', orderBy: 'last_scanned_at DESC', limit: 20);
+    return rows
+        .map((r) => SavedLanNetwork(
+              cidr: r['cidr'] as String,
+              ssid: r['ssid'] as String?,
+              gateway: r['gateway'] as String?,
+              hostsFound: (r['hosts_found'] as int?) ?? 0,
+              lastScannedAt: DateTime.fromMillisecondsSinceEpoch(r['last_scanned_at'] as int),
+            ))
+        .toList();
+  }
+
+  /// Discovers local UPnP/SSDP devices (routers, smart TVs, media servers) via multicast.
+  Future<List<UpnpDevice>> discoverUpnpDevices({Duration timeout = const Duration(seconds: 2)}) async {
+    final found = <String, UpnpDevice>{};
+    RawDatagramSocket? socket;
+    try {
+      socket = await RawDatagramSocket.bind(InternetAddress.anyIPv4, 0);
+      socket.broadcastEnabled = true;
+      const request = 'M-SEARCH * HTTP/1.1\r\n'
+          'HOST: 239.255.255.250:1900\r\n'
+          'MAN: "ssdp:discover"\r\n'
+          'MX: 2\r\n'
+          'ST: ssdp:all\r\n\r\n';
+      socket.send(utf8.encode(request), InternetAddress('239.255.255.250'), 1900);
+
+      final completer = Completer<void>();
+      final timer = Timer(timeout, () {
+        if (!completer.isCompleted) completer.complete();
+      });
+
+      final sub = socket.listen((event) {
+        if (event == RawSocketEvent.read) {
+          final dg = socket?.receive();
+          if (dg == null) return;
+          final ip = dg.address.address;
+          final text = utf8.decode(dg.data, allowMalformed: true);
+          String server = 'UPnP Device';
+          String location = '';
+          for (final line in text.split('\n')) {
+            final lower = line.toLowerCase();
+            if (lower.startsWith('server:')) {
+              server = line.substring(7).trim();
+            } else if (lower.startsWith('location:')) {
+              location = line.substring(9).trim();
+            }
+          }
+          found[ip] = UpnpDevice(ip: ip, server: server, location: location);
+        }
+      });
+
+      await completer.future;
+      timer.cancel();
+      await sub.cancel();
+    } catch (_) {
+    } finally {
+      socket?.close();
+    }
+    return found.values.toList();
+  }
 
   /// Probes an authorized CIDR or IP range using bounded concurrent TCP probes
   /// and reverse-DNS hostname resolution.
