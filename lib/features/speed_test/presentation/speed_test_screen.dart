@@ -367,6 +367,32 @@ class _SpeedTestScreenState extends ConsumerState<SpeedTestScreen> {
                                           : 'Ready to test active connection',
                           style: Theme.of(context).textTheme.bodySmall,
                         ),
+                        const SizedBox(height: 6),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: _livePill(
+                                isDark,
+                                Icons.arrow_downward_rounded,
+                                'Download',
+                                _sample.phase == 'download' ? _sample.liveMbps : _sample.downloadAvgMbps,
+                                AppBrandColors.blue,
+                                active: _sample.phase == 'download',
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: _livePill(
+                                isDark,
+                                Icons.arrow_upward_rounded,
+                                'Upload',
+                                _sample.phase == 'upload' ? _sample.liveMbps : _sample.uploadAvgMbps,
+                                Theme.of(context).colorScheme.secondary,
+                                active: _sample.phase == 'upload',
+                              ),
+                            ),
+                          ],
+                        ),
                         if (_running) ...[
                           const SizedBox(height: 6),
                           LinearProgressIndicator(value: _sample.progressFraction > 0 ? _sample.progressFraction : null),
@@ -549,6 +575,33 @@ class _SpeedTestScreenState extends ConsumerState<SpeedTestScreen> {
             ),
           ),
         ),
+      ),
+    );
+  }
+
+  Widget _livePill(bool isDark, IconData icon, String label, double? mbps, Color color, {bool active = false}) {
+    return AnimatedContainer(
+      duration: const Duration(milliseconds: 250),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: active ? 0.18 : 0.08),
+        borderRadius: BorderRadius.circular(999),
+        border: Border.all(color: color.withValues(alpha: active ? 0.7 : 0.25), width: 1.2),
+      ),
+      child: Row(
+        children: [
+          Icon(icon, size: 16, color: color),
+          const SizedBox(width: 4),
+          Text(
+            label,
+            style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: isDark ? const Color(0xFF94A3B8) : AppBrandColors.muted),
+          ),
+          const Spacer(),
+          Text(
+            mbps != null ? '${mbps.toStringAsFixed(1)} Mbps' : '\u2014',
+            style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w900, fontFamily: 'monospace', color: color),
+          ),
+        ],
       ),
     );
   }

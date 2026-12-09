@@ -84,7 +84,7 @@ class _WifiScreenState extends ConsumerState<WifiScreen> {
       final details = await repo.getConnectionDetails();
       WifiScanBatch? batch;
       if (details.hasLocationPermission && _pollTicks % 2 == 0) {
-        // Refresh cached scan results every 4s; trigger OS active scan every ~32s (respecting Android 4/2min limit).
+        // Refresh cached scan results every 4s; trigger an OS scan every 32s (Android foreground limit: 4 per 2 min).
         final trigger = _pollTicks % 16 == 0;
         batch = await repo.scanNearby(triggerNewScan: trigger);
       }
@@ -281,109 +281,186 @@ class _WifiScreenState extends ConsumerState<WifiScreen> {
     );
   }
 
+  static const List<Color> _apColors = [
+    Color(0xFF0878F9), Color(0xFF13C978), Color(0xFFFF9E19), Color(0xFFE5484D),
+    Color(0xFF8C49F5), Color(0xFF00B8D9), Color(0xFFFFC53D), Color(0xFFEC4899),
+    Color(0xFF84CC16), Color(0xFF64748B),
+  ];
+
   Widget _buildChannelOverlapCard(WifiScanBatch batch) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     final Map<int, int> overlap;
     final int bestChannel;
+    final double minX;
+    final double maxX;
+    final List<int> axisChannels;
+    bool inBand(NearbyWifiAp ap) {
+      if (_selectedBand == '6') return ap.frequencyMhz >= 5925;
+      if (_selectedBand == '5') return ap.frequencyMhz >= 4900 && ap.frequencyMhz < 5925;
+      return ap.frequencyMhz > 0 && ap.frequencyMhz < 4900;
+    }
+
     if (_selectedBand == '5') {
       overlap = WifiRepository.compute5GhzOverlap(batch.networks);
       bestChannel = overlap.entries.reduce((a, b) => a.value <= b.value ? a : b).key;
+      minX = 28;
+      maxX = 173;
+      axisChannels = const [36, 52, 64, 100, 116, 132, 149, 165];
     } else if (_selectedBand == '6') {
       overlap = WifiRepository.compute6GhzOverlap(batch.networks);
       bestChannel = overlap.entries.reduce((a, b) => a.value <= b.value ? a : b).key;
+      minX = 0;
+      maxX = 235;
+      axisChannels = const [5, 37, 69, 101, 133, 165, 197, 229];
     } else {
       overlap = WifiRepository.compute24GhzOverlap(batch.networks);
       bestChannel = [1, 6, 11].reduce((a, b) => (overlap[a] ?? 99) <= (overlap[b] ?? 99) ? a : b);
+      minX = -1;
+      maxX = 15;
+      axisChannels = const [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13];
     }
 
-    final maxCount = overlap.values.isEmpty ? 1 : overlap.values.reduce((a, b) => a > b ? a : b);
-    final chartMaxY = (maxCount < 3 ? 3 : maxCount + 1).toDouble();
-    final needsScroll = _selectedBand != '2.4';
+    final connectedBssid = _details?.bssid?.toLowerCase();
+    final liveRssi = _details?.rssiDbm;
+    final aps = batch.networks.where((ap) => inBand(ap) && ap.channel != null).toList()
+      ..sort((a, b) => b.rssiDbm.compareTo(a.rssiDbm));
+    final shown = aps.take(10).toList();
 
-    final chart = SizedBox(
-      height: 150,
-      width: needsScroll ? (overlap.length * 28.0).clamp(320.0, 900.0) : null,
-      child: BarChart(
-        BarChartData(
-          maxY: chartMaxY,
-          borderData: FlBorderData(show: false),
-          gridData: const FlGridData(show: true, drawVerticalLine: false, horizontalInterval: 1),
-          titlesData: FlTitlesData(
-            topTitles: const AxisTitles(sideTitles: SideTitles(showTitles: false)),
-            rightTitles: const AxisTitles(sideTitles: SideTitles(showTitles: false)),
-            leftTitles: AxisTitles(
-              sideTitles: SideTitles(
-                showTitles: true,
-                interval: 1,
-                reservedSize: 26,
-                getTitlesWidget: (val, _) {
-                  if (val % 1 != 0) return const SizedBox.shrink();
-                  return Text('${val.toInt()}', style: const TextStyle(fontSize: 10));
-                },
-              ),
-            ),
-            bottomTitles: AxisTitles(
-              sideTitles: SideTitles(
-                showTitles: true,
-                reservedSize: 24,
-                getTitlesWidget: (val, _) => Padding(
-                  padding: const EdgeInsets.only(top: 4),
-                  child: Text(
-                    '${val.toInt()}',
-                    style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w600),
-                  ),
-                ),
-              ),
-            ),
-          ),
-          barGroups: overlap.entries
-              .map((e) => BarChartGroupData(
-                    x: e.key,
-                    barRods: [
-                      BarChartRodData(
-                        toY: e.value.toDouble(),
-                        width: 10,
-                        borderRadius: const BorderRadius.vertical(top: Radius.circular(6)),
-                        color: e.value <= 1
-                            ? const Color(0xFF198038)
-                            : e.value <= 3
-                                ? const Color(0xFFB28600)
-                                : const Color(0xFFDA1E28),
-                      ),
-                    ],
-                  ))
-              .toList(),
+    final bars = <LineChartBarData>[];
+    for (var i = 0; i < shown.length; i++) {
+      final ap = shown[i];
+      final isConnected = connectedBssid != null && ap.bssid.toLowerCase() == connectedBssid;
+      // The connected AP uses the live 2-second RSSI; others use the latest OS scan value.
+      final rssi = (isConnected && liveRssi != null ? liveRssi : ap.rssiDbm).toDouble().clamp(-100.0, -20.0);
+      final ch = ap.channel!.toDouble();
+      final half = ap.channelWidthMhz / 10.0; // 1 channel number = 5 MHz
+      final color = _apColors[i % _apColors.length];
+      bars.add(
+        LineChartBarData(
+          spots: [
+            FlSpot(ch - half, -100),
+            FlSpot(ch - half * 0.6, rssi),
+            FlSpot(ch, rssi),
+            FlSpot(ch + half * 0.6, rssi),
+            FlSpot(ch + half, -100),
+          ],
+          isCurved: true,
+          curveSmoothness: 0.35,
+          preventCurveOverShooting: true,
+          barWidth: isConnected ? 3.2 : 1.8,
+          color: color,
+          dotData: const FlDotData(show: false),
+          belowBarData: BarAreaData(show: true, color: color.withValues(alpha: isConnected ? 0.28 : 0.12)),
         ),
-      ),
-    );
+      );
+    }
+
+    final muted = isDark ? const Color(0xFF94A3B8) : const Color(0xFF697797);
 
     return InfoCard(
-      title: '$_selectedBand GHz Channel Congestion',
+      title: '$_selectedBand GHz Channel Graph (Live)',
       trailing: StatusBadge(label: 'Best: Ch $bestChannel', tone: BadgeTone.info),
       children: [
         Row(
           children: [
-            for (final band in const ['2.4', '5', '6']) ...[
+            for (final band in const ['2.4', '5', '6'])
               Expanded(
                 child: Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 3),
                   child: ChoiceChip(
+                    showCheckmark: false,
                     label: Center(child: Text('$band GHz')),
                     selected: _selectedBand == band,
                     onSelected: (_) => setState(() => _selectedBand = band),
                   ),
                 ),
               ),
-            ],
           ],
         ),
         const SizedBox(height: 10),
-        if (needsScroll)
-          SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            child: chart,
-          )
-        else
-          chart,
+        SizedBox(
+          height: 190,
+          child: bars.isEmpty
+              ? Center(
+                  child: Text(
+                    'No $_selectedBand GHz access points in the latest Android scan.',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(color: muted),
+                  ),
+                )
+              : LineChart(
+                  duration: const Duration(milliseconds: 600),
+                  curve: Curves.easeOutCubic,
+                  LineChartData(
+                    minX: minX,
+                    maxX: maxX,
+                    minY: -100,
+                    maxY: -20,
+                    clipData: const FlClipData.all(),
+                    lineTouchData: const LineTouchData(enabled: false),
+                    borderData: FlBorderData(show: false),
+                    gridData: const FlGridData(show: true, drawVerticalLine: false, horizontalInterval: 20),
+                    titlesData: FlTitlesData(
+                      topTitles: const AxisTitles(sideTitles: SideTitles(showTitles: false)),
+                      rightTitles: const AxisTitles(sideTitles: SideTitles(showTitles: false)),
+                      leftTitles: AxisTitles(
+                        sideTitles: SideTitles(
+                          showTitles: true,
+                          interval: 20,
+                          reservedSize: 36,
+                          getTitlesWidget: (val, meta) => Text(
+                            val.toInt().toString(),
+                            style: TextStyle(fontSize: 10, color: muted),
+                          ),
+                        ),
+                      ),
+                      bottomTitles: AxisTitles(
+                        sideTitles: SideTitles(
+                          showTitles: true,
+                          interval: 1,
+                          reservedSize: 22,
+                          getTitlesWidget: (val, meta) {
+                            final v = val.round();
+                            if ((val - v).abs() > 0.01 || !axisChannels.contains(v)) return const SizedBox.shrink();
+                            return Padding(
+                              padding: const EdgeInsets.only(top: 4),
+                              child: Text('$v', style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w700)),
+                            );
+                          },
+                        ),
+                      ),
+                    ),
+                    lineBarsData: bars,
+                  ),
+                ),
+        ),
+        if (shown.isNotEmpty) ...[
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            children: [
+              for (var i = 0; i < shown.length; i++)
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                  decoration: BoxDecoration(
+                    color: _apColors[i % _apColors.length].withValues(alpha: 0.12),
+                    borderRadius: BorderRadius.circular(999),
+                    border: Border.all(color: _apColors[i % _apColors.length].withValues(alpha: 0.5)),
+                  ),
+                  child: Text(
+                    '${shown[i].ssid} \u2022 Ch ${shown[i].channel} \u2022 ${(connectedBssid != null && shown[i].bssid.toLowerCase() == connectedBssid && liveRssi != null) ? liveRssi : shown[i].rssiDbm} dBm',
+                    style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w700, color: _apColors[i % _apColors.length]),
+                  ),
+                ),
+            ],
+          ),
+        ],
+        const SizedBox(height: 6),
+        Text(
+          'Connected AP curve updates every 2 s. Other APs refresh on each Android Wi-Fi scan (Android allows ~4 scans per 2 min; disable "Wi-Fi scan throttling" in Developer Options for faster updates).',
+          style: TextStyle(fontSize: 10.5, color: muted),
+        ),
       ],
     );
   }

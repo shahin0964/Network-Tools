@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 import 'dart:math';
 import 'dart:typed_data';
 import 'package:dio/dio.dart';
@@ -114,10 +115,18 @@ class SpeedTestRepository {
           if (!dlStopToken.isCancelled) dlStopToken.cancel('User cancelled');
         });
 
+        // dart:io streaming client: counts bytes chunk-by-chunk without buffering the body in memory.
+        final dlClient = HttpClient()
+          ..connectionTimeout = const Duration(seconds: 10)
+          ..autoUncompress = false;
+        cancelToken.whenCancel.then((_) => dlClient.close(force: true));
+
         ticker = Timer.periodic(const Duration(milliseconds: 200), (t) {
           final elapsed = dlSw.elapsedMilliseconds;
           if (elapsed >= _downloadDurationMs) {
             if (!dlStopToken.isCancelled) dlStopToken.cancel('Duration elapsed');
+            // Force-close sockets so stalled streams cannot hang the test.
+            dlClient.close(force: true);
             t.cancel();
             return;
           }
@@ -148,35 +157,28 @@ class SpeedTestRepository {
 
         Future<void> runDlWorker() async {
           while (!dlStopToken.isCancelled && dlSw.elapsedMilliseconds < _downloadDurationMs) {
-            var workerLastReceived = 0;
             try {
-              await _dio.get<List<int>>(
-                '$_downloadUrl&r=${DateTime.now().microsecondsSinceEpoch}',
-                cancelToken: dlStopToken,
-                options: Options(
-                  responseType: ResponseType.bytes,
-                  receiveTimeout: const Duration(seconds: 15),
-                  headers: const {'Accept-Encoding': 'identity', 'Cache-Control': 'no-cache'},
-                ),
-                onReceiveProgress: (received, _) {
-                  if (dlStopToken.isCancelled) return;
-                  final delta = received - workerLastReceived;
-                  if (delta > 0) {
-                    dlTotalBytes += delta;
-                    workerLastReceived = received;
-                  }
-                },
+              final req = await dlClient.getUrl(
+                Uri.parse('$_downloadUrl&r=${DateTime.now().microsecondsSinceEpoch}'),
               );
-            } on DioException catch (e) {
-              if (CancelToken.isCancel(e)) break;
+              req.headers.set(HttpHeaders.acceptEncodingHeader, 'identity');
+              req.headers.set(HttpHeaders.cacheControlHeader, 'no-cache');
+              req.headers.set(HttpHeaders.userAgentHeader, 'NetworkTools-Android/1.0');
+              final resp = await req.close();
+              await for (final chunk in resp) {
+                if (dlStopToken.isCancelled) break;
+                dlTotalBytes += chunk.length;
+              }
             } catch (_) {
-              break;
+              if (dlStopToken.isCancelled || cancelToken.isCancelled) break;
+              await Future<void>.delayed(const Duration(milliseconds: 200));
             }
           }
         }
 
         await Future.wait(List.generate(_downloadStreams, (_) => runDlWorker()));
         ticker.cancel();
+        dlClient.close(force: true);
         dlSw.stop();
         final finalDlMbps = (dlTotalBytes * 8) / (max(dlSw.elapsedMilliseconds, 1) * 1000.0);
 
