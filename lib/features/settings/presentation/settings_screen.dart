@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:permission_handler/permission_handler.dart';
+import '../../../core/platform/native_channel.dart';
 import '../../../core/storage/database_helper.dart';
 import '../../../core/widgets/info_card.dart';
 import '../../../shared/widgets/network_wave_scaffold.dart';
@@ -47,38 +49,58 @@ class SettingsScreen extends ConsumerWidget {
                     ),
                     const SizedBox(height: 12),
                     InfoCard(
-                      title: 'Diagnostic Defaults',
+                      title: 'Live Speed Notification',
                       children: [
-                        ListTile(
+                        SwitchListTile(
                           contentPadding: EdgeInsets.zero,
-                          title: const Text('Socket Timeout'),
-                          subtitle: Text('${settings.defaultTimeoutMs} ms'),
-                          trailing: DropdownButton<int>(
-                            value: settings.defaultTimeoutMs,
-                            items: const [
-                              DropdownMenuItem(value: 1000, child: Text('1000 ms')),
-                              DropdownMenuItem(value: 2000, child: Text('2000 ms')),
-                              DropdownMenuItem(value: 3000, child: Text('3000 ms')),
-                              DropdownMenuItem(value: 5000, child: Text('5000 ms')),
-                            ],
-                            onChanged: (v) {
-                              if (v != null) notifier.setDefaultTimeoutMs(v);
-                            },
-                          ),
+                          title: const Text('Status Bar Speed Meter', style: TextStyle(fontWeight: FontWeight.w700)),
+                          subtitle: const Text('Show live ↓/↑ speed in notification when Wi-Fi or Mobile Data is active'),
+                          value: settings.speedNotifEnabled,
+                          onChanged: (enabled) async {
+                            final native = ref.read(nativeChannelProvider);
+                            if (enabled) {
+                              final perm = await Permission.notification.request();
+                              if (!perm.isGranted && !perm.isLimited) {
+                                if (context.mounted) {
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    const SnackBar(content: Text('Notification permission is required to show live speed.')),
+                                  );
+                                }
+                                return;
+                              }
+                              await notifier.setSpeedNotifEnabled(true);
+                              try {
+                                await native.invokeMap('startSpeedNotification', {'unit': settings.speedNotifUnit});
+                              } catch (_) {}
+                            } else {
+                              await notifier.setSpeedNotifEnabled(false);
+                              try {
+                                await native.invokeMap('stopSpeedNotification');
+                              } catch (_) {}
+                            }
+                          },
                         ),
+                        const Divider(height: 12),
                         ListTile(
                           contentPadding: EdgeInsets.zero,
-                          title: const Text('Default Ping Count'),
-                          subtitle: Text('${settings.defaultPingCount} packets'),
-                          trailing: DropdownButton<int>(
-                            value: settings.defaultPingCount,
+                          title: const Text('Speed Display Unit'),
+                          subtitle: const Text('Choose how Download & Upload speed is formatted'),
+                          trailing: DropdownButton<String>(
+                            value: settings.speedNotifUnit,
                             items: const [
-                              DropdownMenuItem(value: 4, child: Text('4')),
-                              DropdownMenuItem(value: 5, child: Text('5')),
-                              DropdownMenuItem(value: 10, child: Text('10')),
+                              DropdownMenuItem(value: 'auto_bytes', child: Text('Auto (KB/s · MB/s)')),
+                              DropdownMenuItem(value: 'auto_bits', child: Text('Auto (Kbps · Mbps)')),
+                              DropdownMenuItem(value: 'mb_s', child: Text('MB/s')),
+                              DropdownMenuItem(value: 'mbps', child: Text('Mbps')),
+                              DropdownMenuItem(value: 'kb_s', child: Text('KB/s')),
+                              DropdownMenuItem(value: 'kbps', child: Text('Kbps')),
                             ],
-                            onChanged: (v) {
-                              if (v != null) notifier.setDefaultPingCount(v);
+                            onChanged: (v) async {
+                              if (v == null) return;
+                              await notifier.setSpeedNotifUnit(v);
+                              try {
+                                await ref.read(nativeChannelProvider).invokeMap('updateSpeedNotificationUnit', {'unit': v});
+                              } catch (_) {}
                             },
                           ),
                         ),

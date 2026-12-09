@@ -10,6 +10,7 @@ import com.network.tools.network.CellularInspector
 import com.network.tools.network.IcmpPingEngine
 import com.network.tools.network.LinkInfoProvider
 import com.network.tools.network.NetworkMonitorStream
+import com.network.tools.network.SpeedNotificationService
 import com.network.tools.network.WifiInspector
 import com.network.tools.vpn.AppAttribution
 import com.network.tools.vpn.NetworkVpnService
@@ -152,6 +153,53 @@ class NativeBridgeHandler(
                         val hours = call.argument<Int>("windowHours") ?: 24
                         val data = appUsageStatsInspector.getPerAppNetworkUsage(hours)
                         launchMain { result.success(data) }
+                    }
+                    "startSpeedNotification" -> {
+                        val unit = call.argument<String>("unit") ?: "auto_bytes"
+                        launchMain {
+                            val svcIntent = Intent(context, SpeedNotificationService::class.java).apply {
+                                action = SpeedNotificationService.ACTION_START
+                                putExtra(SpeedNotificationService.EXTRA_UNIT, unit)
+                            }
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                                context.startForegroundService(svcIntent)
+                            } else {
+                                context.startService(svcIntent)
+                            }
+                            result.success(mapOf("running" to true))
+                        }
+                    }
+                    "stopSpeedNotification" -> {
+                        launchMain {
+                            val svcIntent = Intent(context, SpeedNotificationService::class.java).apply {
+                                action = SpeedNotificationService.ACTION_STOP
+                            }
+                            context.startService(svcIntent)
+                            result.success(mapOf("running" to false))
+                        }
+                    }
+                    "updateSpeedNotificationUnit" -> {
+                        val unit = call.argument<String>("unit") ?: "auto_bytes"
+                        launchMain {
+                            if (SpeedNotificationService.isRunning) {
+                                val svcIntent = Intent(context, SpeedNotificationService::class.java).apply {
+                                    action = SpeedNotificationService.ACTION_UPDATE_UNIT
+                                    putExtra(SpeedNotificationService.EXTRA_UNIT, unit)
+                                }
+                                context.startService(svcIntent)
+                            }
+                            result.success(mapOf("unit" to unit))
+                        }
+                    }
+                    "isSpeedNotificationRunning" -> {
+                        launchMain {
+                            result.success(
+                                mapOf(
+                                    "running" to SpeedNotificationService.isRunning,
+                                    "unit" to SpeedNotificationService.currentUnit,
+                                ),
+                            )
+                        }
                     }
                     else -> launchMain { result.notImplemented() }
                 }

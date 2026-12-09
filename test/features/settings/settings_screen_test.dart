@@ -16,7 +16,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 200));
 
     expect(find.text('Appearance'), findsOneWidget);
-    expect(find.text('Diagnostic Defaults'), findsOneWidget);
+    expect(find.text('Live Speed Notification'), findsOneWidget);
     expect(find.text('Privacy Policy & Transparency'), findsOneWidget);
   });
 }

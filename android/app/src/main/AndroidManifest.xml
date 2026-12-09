@@ -65,6 +65,15 @@
         </service>
 
         <service
+            android:name=".network.SpeedNotificationService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Live internet download and upload speed notification meter" />
+        </service>
+
+        <service
             android:name=".NetworkTileService"
             android:exported="true"
             android:icon="@mipmap/ic_launcher"

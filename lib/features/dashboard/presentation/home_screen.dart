@@ -586,7 +586,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with TickerProviderStat
                 const Icon(Icons.monitor_heart_outlined, color: Color(0xFF42CFFF), size: 22),
                 const SizedBox(width: 8),
                 InkWell(
-                  onTap: () => context.go('/history'),
+                  onTap: () => context.push('/history'),
                   child: const Text('See All →', style: TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.bold)),
                 ),
               ],

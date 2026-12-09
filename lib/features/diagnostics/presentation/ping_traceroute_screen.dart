@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import '../../../core/network/host_validator.dart';
 import '../../../core/widgets/info_card.dart';
 import '../../../core/widgets/status_badge.dart';
@@ -35,6 +36,50 @@ class _PingTracerouteScreenState extends ConsumerState<PingTracerouteScreen> {
   int? _timeoutMsOverride;
   int _maxHops = 20;
   bool _spikeAlert = false;
+
+  static const _kSavedTargetsKey = 'ping_saved_targets_v1';
+  static const List<String> _defaultSavedTargets = ['1.1.1.1', '8.8.8.8', 'google.com', 'facebook.com'];
+  List<String> _savedTargets = List<String>.from(_defaultSavedTargets);
+
+  @override
+  void initState() {
+    super.initState();
+    _loadSavedTargets();
+  }
+
+  Future<void> _loadSavedTargets() async {
+    final prefs = await SharedPreferences.getInstance();
+    final saved = prefs.getStringList(_kSavedTargetsKey);
+    if (saved != null && saved.isNotEmpty && mounted) {
+      setState(() => _savedTargets = saved);
+    }
+  }
+
+  Future<void> _toggleSaveCurrentHost() async {
+    final host = _hostCtrl.text.trim();
+    if (host.isEmpty || !HostValidator.isValidHost(host)) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Enter a valid IP or domain to save.')),
+      );
+      return;
+    }
+    final existsIdx = _savedTargets.indexWhere((e) => e.toLowerCase() == host.toLowerCase());
+    setState(() {
+      if (existsIdx >= 0) {
+        _savedTargets.removeAt(existsIdx);
+      } else {
+        _savedTargets.insert(0, host);
+      }
+    });
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setStringList(_kSavedTargetsKey, _savedTargets);
+  }
+
+  Future<void> _removeSavedTarget(String host) async {
+    setState(() => _savedTargets.remove(host));
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setStringList(_kSavedTargetsKey, _savedTargets);
+  }
 
   @override
   void dispose() {
@@ -326,7 +371,24 @@ class _PingTracerouteScreenState extends ConsumerState<PingTracerouteScreen> {
                 flex: 3,
                 child: TextField(
                   controller: _hostCtrl,
-                  decoration: const InputDecoration(labelText: 'Host or IP'),
+                  onChanged: (_) => setState(() {}),
+                  decoration: InputDecoration(
+                    labelText: 'Host or IP',
+                    suffixIcon: IconButton(
+                      tooltip: _savedTargets.any((e) => e.toLowerCase() == _hostCtrl.text.trim().toLowerCase())
+                          ? 'Remove from Saved IPs'
+                          : 'Save IP / Domain',
+                      icon: Icon(
+                        _savedTargets.any((e) => e.toLowerCase() == _hostCtrl.text.trim().toLowerCase())
+                            ? Icons.star_rounded
+                            : Icons.star_outline_rounded,
+                        color: _savedTargets.any((e) => e.toLowerCase() == _hostCtrl.text.trim().toLowerCase())
+                            ? const Color(0xFFFF9E19)
+                            : null,
+                      ),
+                      onPressed: _running ? null : _toggleSaveCurrentHost,
+                    ),
+                  ),
                   enabled: !_running,
                 ),
               ),
@@ -345,6 +407,33 @@ class _PingTracerouteScreenState extends ConsumerState<PingTracerouteScreen> {
             ],
           ),
           const SizedBox(height: 8),
+          if (_savedTargets.isNotEmpty) ...[
+            SizedBox(
+              height: 36,
+              child: ListView.separated(
+                scrollDirection: Axis.horizontal,
+                itemCount: _savedTargets.length,
+                separatorBuilder: (_, __) => const SizedBox(width: 6),
+                itemBuilder: (_, index) {
+                  final target = _savedTargets[index];
+                  final selected = _hostCtrl.text.trim().toLowerCase() == target.toLowerCase();
+                  return InputChip(
+                    selected: selected,
+                    label: Text(target, style: const TextStyle(fontFamily: 'monospace', fontSize: 12)),
+                    visualDensity: VisualDensity.compact,
+                    onPressed: _running
+                        ? null
+                        : () {
+                            setState(() => _hostCtrl.text = target);
+                            FocusScope.of(context).unfocus();
+                          },
+                    onDeleted: _running ? null : () => _removeSavedTarget(target),
+                  );
+                },
+              ),
+            ),
+            const SizedBox(height: 8),
+          ],
           Text(
             _mode == 'ping'
                 ? 'Config: $countLabel • $_intervalMs ms interval • $activeTimeout ms timeout (tap ⋮ to change)'

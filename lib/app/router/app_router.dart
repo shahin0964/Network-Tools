@@ -6,6 +6,7 @@ import '../../features/dashboard/presentation/home_screen.dart';
 import '../../features/diagnostics/presentation/dns_tools_screen.dart';
 import '../../features/diagnostics/presentation/geoping_screen.dart';
 import '../../features/diagnostics/presentation/http_tls_screen.dart';
+import '../../features/diagnostics/presentation/live_ping_screen.dart';
 import '../../features/diagnostics/presentation/ping_traceroute_screen.dart';
 import '../../features/diagnostics/presentation/service_latency_screen.dart';
 import '../../features/diagnostics/presentation/whois_screen.dart';
@@ -79,7 +80,7 @@ final appRouterProvider = Provider<GoRouter>((ref) {
           ),
           StatefulShellBranch(
             routes: [
-              GoRoute(path: '/history', builder: (_, __) => const HistoryScreen()),
+              GoRoute(path: '/live-ping', builder: (_, __) => const LivePingScreen()),
             ],
           ),
           StatefulShellBranch(
@@ -89,6 +90,7 @@ final appRouterProvider = Provider<GoRouter>((ref) {
           ),
         ],
       ),
+      GoRoute(path: '/history', builder: (_, __) => const HistoryScreen()),
     ],
   );
 });
@@ -106,7 +108,7 @@ class _AppShell extends StatelessWidget {
       (name: 'Home', icon: Icons.home_rounded),
       (name: 'Tools', icon: Icons.handyman_rounded),
       (name: 'Monitor', icon: Icons.monitor_heart_rounded),
-      (name: 'History', icon: Icons.history_rounded),
+      (name: 'Live Ping', icon: Icons.network_ping_rounded),
       (name: 'Settings', icon: Icons.settings_rounded),
     ];
 
