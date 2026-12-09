@@ -478,31 +478,31 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with TickerProviderStat
   Widget _infoRow(bool isDark, IconData icon, String title, String value, {String? subtitle}) {
     final valColor = isDark ? Colors.white : _HomeColors.navy;
     final subColor = isDark ? const Color(0xFF94A3B8) : _HomeColors.muted;
+    final displayValue = (subtitle != null && subtitle.isNotEmpty) ? '$value ($subtitle)' : value;
 
     return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 8),
+      padding: const EdgeInsets.symmetric(vertical: 9),
       child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
+        crossAxisAlignment: CrossAxisAlignment.center,
         children: [
-          Icon(icon, color: _HomeColors.blue, size: 21),
-          const SizedBox(width: 9),
+          Icon(icon, color: _HomeColors.blue, size: 19),
+          const SizedBox(width: 8),
+          Text(
+            title,
+            style: TextStyle(color: subColor, fontSize: 12, fontWeight: FontWeight.w600),
+          ),
+          const SizedBox(width: 8),
           Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(title, style: TextStyle(color: subColor, fontSize: 11, fontWeight: FontWeight.w600)),
-                const SizedBox(height: 2),
-                FittedBox(
-                  fit: BoxFit.scaleDown,
-                  alignment: Alignment.centerLeft,
-                  child: Text(
-                    value,
-                    style: TextStyle(color: valColor, fontWeight: FontWeight.w900, fontSize: 13.5, fontFamily: 'monospace'),
-                  ),
-                ),
-                if (subtitle != null && subtitle.isNotEmpty)
-                  Text(subtitle, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: subColor, fontSize: 10)),
-              ],
+            child: Text(
+              displayValue,
+              textAlign: TextAlign.end,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                color: valColor,
+                fontWeight: FontWeight.w800,
+                fontSize: 12.5,
+              ),
             ),
           ),
         ],
@@ -549,7 +549,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with TickerProviderStat
       (name: 'Net Info', icon: Icons.language_rounded, route: '/tools/network-info'),
       (name: 'Wi-Fi', icon: Icons.wifi_rounded, route: '/tools/wifi'),
       (name: 'Ping', icon: Icons.multiline_chart_rounded, route: '/tools/ping'),
-      (name: 'Latency', icon: Icons.monitor_heart_outlined, route: '/tools/service-latency'),
+      (name: 'DNS', icon: Icons.dns_rounded, route: '/tools/dns'),
       (name: 'LAN Scan', icon: Icons.hub_rounded, route: '/tools/lan'),
       (name: 'Speed Test', icon: Icons.speed_rounded, route: '/tools/speed-test'),
     ];
@@ -560,9 +560,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with TickerProviderStat
       itemCount: tools.length,
       gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
         crossAxisCount: 3,
-        crossAxisSpacing: 11,
-        mainAxisSpacing: 13,
-        childAspectRatio: 1.16,
+        crossAxisSpacing: 10,
+        mainAxisSpacing: 11,
+        childAspectRatio: 2.25,
       ),
       itemBuilder: (context, index) {
         final item = tools[index];
@@ -741,34 +741,37 @@ class _AnimatedToolCardState extends State<_AnimatedToolCard> {
         duration: const Duration(milliseconds: 150),
         child: AnimatedContainer(
           duration: const Duration(milliseconds: 250),
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
           decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(22),
+            borderRadius: BorderRadius.circular(16),
             gradient: LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: colors),
             border: Border.all(
               color: widget.isDark ? const Color(0xFF28303D) : Colors.white,
-              width: 2,
+              width: 1.5,
             ),
             boxShadow: [
               BoxShadow(
-                color: _HomeColors.blue.withValues(alpha: widget.isDark ? 0.08 : 0.13),
-                blurRadius: 12,
-                offset: const Offset(0, 5),
+                color: _HomeColors.blue.withValues(alpha: widget.isDark ? 0.08 : 0.12),
+                blurRadius: 10,
+                offset: const Offset(0, 4),
               ),
             ],
           ),
-          child: Column(
+          child: Row(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              Icon(widget.icon, color: _HomeColors.blue, size: 30),
-              const SizedBox(height: 8),
-              FittedBox(
-                fit: BoxFit.scaleDown,
-                child: Text(
-                  widget.name,
-                  style: TextStyle(
-                    color: widget.isDark ? Colors.white : _HomeColors.navy,
-                    fontSize: 13.5,
-                    fontWeight: FontWeight.w800,
+              Icon(widget.icon, color: _HomeColors.blue, size: 22),
+              const SizedBox(width: 7),
+              Flexible(
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Text(
+                    widget.name,
+                    style: TextStyle(
+                      color: widget.isDark ? Colors.white : _HomeColors.navy,
+                      fontSize: 13,
+                      fontWeight: FontWeight.w800,
+                    ),
                   ),
                 ),
               ),
