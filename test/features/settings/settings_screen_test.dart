@@ -17,6 +17,7 @@ void main() {
 
     expect(find.text('Appearance'), findsOneWidget);
     expect(find.text('Live Speed Notification'), findsOneWidget);
+    await tester.scrollUntilVisible(find.text('Privacy Policy & Transparency'), 200);
     expect(find.text('Privacy Policy & Transparency'), findsOneWidget);
   });
 }
