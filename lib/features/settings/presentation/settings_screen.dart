@@ -6,6 +6,7 @@ import '../../../core/storage/database_helper.dart';
 import '../../../core/widgets/info_card.dart';
 import '../../../shared/widgets/network_wave_scaffold.dart';
 import '../data/settings_repository.dart';
+import 'about_screen.dart';
 import 'log_server_screen.dart';
 
 class SettingsScreen extends ConsumerWidget {
@@ -147,6 +148,24 @@ class SettingsScreen extends ConsumerWidget {
                                 const SnackBar(content: Text('Local history cleared.')),
                               );
                             }
+                          },
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 12),
+                    InfoCard(
+                      title: 'About',
+                      children: [
+                        ListTile(
+                          contentPadding: EdgeInsets.zero,
+                          leading: const Icon(Icons.info_outline_rounded, color: AppBrandColors.blue),
+                          title: const Text('About Network Tools', style: TextStyle(fontWeight: FontWeight.w700)),
+                          subtitle: const Text('Developer info, contact links & copyright notice'),
+                          trailing: const Icon(Icons.chevron_right_rounded),
+                          onTap: () {
+                            Navigator.of(context, rootNavigator: true).push(
+                              MaterialPageRoute<void>(builder: (_) => const AboutScreen()),
+                            );
                           },
                         ),
                       ],

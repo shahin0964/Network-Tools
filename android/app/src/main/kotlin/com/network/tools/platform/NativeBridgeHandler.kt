@@ -3,6 +3,7 @@ package com.network.tools.platform
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.net.VpnService
 import android.os.Build
 import com.network.tools.network.AppUsageStatsInspector
@@ -199,6 +200,25 @@ class NativeBridgeHandler(
                                     "unit" to SpeedNotificationService.currentUnit,
                                 ),
                             )
+                        }
+                    }
+                    "openExternalUrl" -> {
+                        val url = call.argument<String>("url")?.trim() ?: ""
+                        val allowed = url.startsWith("https://") || url.startsWith("http://") || url.startsWith("mailto:")
+                        launchMain {
+                            if (!allowed) {
+                                result.success(mapOf("opened" to false))
+                                return@launchMain
+                            }
+                            try {
+                                val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+                                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                }
+                                context.startActivity(intent)
+                                result.success(mapOf("opened" to true))
+                            } catch (_: Exception) {
+                                result.success(mapOf("opened" to false))
+                            }
                         }
                     }
                     else -> launchMain { result.notImplemented() }
