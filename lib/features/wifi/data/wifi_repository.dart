@@ -68,4 +68,49 @@ class WifiRepository {
     }
     return counts;
   }
+
+  /// Computes 5 GHz channel congestion counts across standard 20 MHz 5 GHz channels.
+  static Map<int, int> compute5GhzOverlap(List<NearbyWifiAp> aps) {
+    const standard5Ghz = [
+      36, 40, 44, 48, 52, 56, 60, 64,
+      100, 104, 108, 112, 116, 120, 124, 128, 132, 136, 140, 144,
+      149, 153, 157, 161, 165,
+    ];
+    final counts = {for (final ch in standard5Ghz) ch: 0};
+    for (final ap in aps) {
+      final ch = ap.channel;
+      if (ch == null || ap.frequencyMhz < 4900 || ap.frequencyMhz >= 5925) continue;
+      final span = (ap.channelWidthMhz ~/ 20).clamp(1, 8);
+      if (counts.containsKey(ch)) {
+        counts[ch] = counts[ch]! + 1;
+      } else {
+        counts[ch] = 1;
+      }
+      if (span > 1) {
+        final idx = standard5Ghz.indexOf(ch);
+        if (idx != -1) {
+          for (var offset = 1; offset < span; offset++) {
+            final neighborIdx = idx + offset;
+            if (neighborIdx < standard5Ghz.length) {
+              final nc = standard5Ghz[neighborIdx];
+              counts[nc] = (counts[nc] ?? 0) + 1;
+            }
+          }
+        }
+      }
+    }
+    return counts;
+  }
+
+  /// Computes 6 GHz channel congestion counts across primary 6 GHz PSC channels + any detected 6 GHz channels.
+  static Map<int, int> compute6GhzOverlap(List<NearbyWifiAp> aps) {
+    const psc6Ghz = [5, 21, 37, 53, 69, 85, 101, 117, 133, 149, 165, 181, 197, 213, 229];
+    final counts = {for (final ch in psc6Ghz) ch: 0};
+    for (final ap in aps) {
+      final ch = ap.channel;
+      if (ch == null || ap.frequencyMhz < 5925) continue;
+      counts[ch] = (counts[ch] ?? 0) + 1;
+    }
+    return counts;
+  }
 }

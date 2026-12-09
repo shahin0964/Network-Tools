@@ -23,18 +23,20 @@ class _WifiScreenState extends ConsumerState<WifiScreen> {
   WifiConnectionDetails? _details;
   WifiScanBatch? _scanBatch;
   final List<double> _rssiHistory = [];
+  String _selectedBand = '2.4'; // 2.4 | 5 | 6
   bool _loading = true;
   bool _scanning = false;
   String? _error;
   bool _permissionDenied = false;
   bool _permanentlyDenied = false;
   Timer? _pollTimer;
+  int _pollTicks = 0;
 
   @override
   void initState() {
     super.initState();
     _loadInitial();
-    _pollTimer = Timer.periodic(const Duration(seconds: 2), (_) => _pollConnectionOnly());
+    _pollTimer = Timer.periodic(const Duration(seconds: 2), (_) => _pollLive());
   }
 
   @override
@@ -75,14 +77,25 @@ class _WifiScreenState extends ConsumerState<WifiScreen> {
     }
   }
 
-  Future<void> _pollConnectionOnly() async {
+  Future<void> _pollLive() async {
+    _pollTicks++;
     try {
-      final details = await ref.read(wifiRepositoryProvider).getConnectionDetails();
+      final repo = ref.read(wifiRepositoryProvider);
+      final details = await repo.getConnectionDetails();
+      WifiScanBatch? batch;
+      if (details.hasLocationPermission && _pollTicks % 2 == 0) {
+        // Refresh cached scan results every 4s; trigger OS active scan every ~32s (respecting Android 4/2min limit).
+        final trigger = _pollTicks % 16 == 0;
+        batch = await repo.scanNearby(triggerNewScan: trigger);
+      }
       if (!mounted) return;
       setState(() {
         _details = details;
         if (details.rssiDbm != null) {
           _pushRssi(details.rssiDbm!.toDouble());
+        }
+        if (batch != null) {
+          _scanBatch = batch;
         }
       });
     } catch (_) {}
@@ -163,7 +176,7 @@ class _WifiScreenState extends ConsumerState<WifiScreen> {
           : _error != null && _details == null
               ? StateErrorView(message: _error!, onRetry: _loadInitial)
               : ListView(
-                  padding: const EdgeInsets.all(16),
+                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 110),
                   children: [
                     _buildConnectionCard(),
                     const SizedBox(height: 12),
@@ -269,49 +282,108 @@ class _WifiScreenState extends ConsumerState<WifiScreen> {
   }
 
   Widget _buildChannelOverlapCard(WifiScanBatch batch) {
-    final overlap = WifiRepository.compute24GhzOverlap(batch.networks);
-    final bestChannel = [1, 6, 11].reduce((a, b) => (overlap[a] ?? 99) <= (overlap[b] ?? 99) ? a : b);
+    final Map<int, int> overlap;
+    final int bestChannel;
+    if (_selectedBand == '5') {
+      overlap = WifiRepository.compute5GhzOverlap(batch.networks);
+      bestChannel = overlap.entries.reduce((a, b) => a.value <= b.value ? a : b).key;
+    } else if (_selectedBand == '6') {
+      overlap = WifiRepository.compute6GhzOverlap(batch.networks);
+      bestChannel = overlap.entries.reduce((a, b) => a.value <= b.value ? a : b).key;
+    } else {
+      overlap = WifiRepository.compute24GhzOverlap(batch.networks);
+      bestChannel = [1, 6, 11].reduce((a, b) => (overlap[a] ?? 99) <= (overlap[b] ?? 99) ? a : b);
+    }
 
-    return InfoCard(
-      title: '2.4 GHz Channel Congestion',
-      trailing: StatusBadge(label: 'Best: Ch $bestChannel', tone: BadgeTone.info),
-      children: [
-        SizedBox(
-          height: 140,
-          child: BarChart(
-            BarChartData(
-              borderData: FlBorderData(show: false),
-              gridData: const FlGridData(show: true, drawVerticalLine: false),
-              titlesData: FlTitlesData(
-                topTitles: const AxisTitles(sideTitles: SideTitles(showTitles: false)),
-                rightTitles: const AxisTitles(sideTitles: SideTitles(showTitles: false)),
-                leftTitles: const AxisTitles(sideTitles: SideTitles(showTitles: true, reservedSize: 28)),
-                bottomTitles: AxisTitles(
-                  sideTitles: SideTitles(
-                    showTitles: true,
-                    getTitlesWidget: (val, _) => Text('${val.toInt()}', style: const TextStyle(fontSize: 10)),
+    final maxCount = overlap.values.isEmpty ? 1 : overlap.values.reduce((a, b) => a > b ? a : b);
+    final chartMaxY = (maxCount < 3 ? 3 : maxCount + 1).toDouble();
+    final needsScroll = _selectedBand != '2.4';
+
+    final chart = SizedBox(
+      height: 150,
+      width: needsScroll ? (overlap.length * 28.0).clamp(320.0, 900.0) : null,
+      child: BarChart(
+        BarChartData(
+          maxY: chartMaxY,
+          borderData: FlBorderData(show: false),
+          gridData: const FlGridData(show: true, drawVerticalLine: false, horizontalInterval: 1),
+          titlesData: FlTitlesData(
+            topTitles: const AxisTitles(sideTitles: SideTitles(showTitles: false)),
+            rightTitles: const AxisTitles(sideTitles: SideTitles(showTitles: false)),
+            leftTitles: AxisTitles(
+              sideTitles: SideTitles(
+                showTitles: true,
+                interval: 1,
+                reservedSize: 26,
+                getTitlesWidget: (val, _) {
+                  if (val % 1 != 0) return const SizedBox.shrink();
+                  return Text('${val.toInt()}', style: const TextStyle(fontSize: 10));
+                },
+              ),
+            ),
+            bottomTitles: AxisTitles(
+              sideTitles: SideTitles(
+                showTitles: true,
+                reservedSize: 24,
+                getTitlesWidget: (val, _) => Padding(
+                  padding: const EdgeInsets.only(top: 4),
+                  child: Text(
+                    '${val.toInt()}',
+                    style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w600),
                   ),
                 ),
               ),
-              barGroups: overlap.entries
-                  .map((e) => BarChartGroupData(
-                        x: e.key,
-                        barRods: [
-                          BarChartRodData(
-                            toY: e.value.toDouble(),
-                            width: 10,
-                            color: e.value <= 1
-                                ? const Color(0xFF198038)
-                                : e.value <= 3
-                                    ? const Color(0xFFB28600)
-                                    : const Color(0xFFDA1E28),
-                          ),
-                        ],
-                      ))
-                  .toList(),
             ),
           ),
+          barGroups: overlap.entries
+              .map((e) => BarChartGroupData(
+                    x: e.key,
+                    barRods: [
+                      BarChartRodData(
+                        toY: e.value.toDouble(),
+                        width: 10,
+                        borderRadius: const BorderRadius.vertical(top: Radius.circular(6)),
+                        color: e.value <= 1
+                            ? const Color(0xFF198038)
+                            : e.value <= 3
+                                ? const Color(0xFFB28600)
+                                : const Color(0xFFDA1E28),
+                      ),
+                    ],
+                  ))
+              .toList(),
         ),
+      ),
+    );
+
+    return InfoCard(
+      title: '$_selectedBand GHz Channel Congestion',
+      trailing: StatusBadge(label: 'Best: Ch $bestChannel', tone: BadgeTone.info),
+      children: [
+        Row(
+          children: [
+            for (final band in const ['2.4', '5', '6']) ...[
+              Expanded(
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 3),
+                  child: ChoiceChip(
+                    label: Center(child: Text('$band GHz')),
+                    selected: _selectedBand == band,
+                    onSelected: (_) => setState(() => _selectedBand = band),
+                  ),
+                ),
+              ),
+            ],
+          ],
+        ),
+        const SizedBox(height: 10),
+        if (needsScroll)
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: chart,
+          )
+        else
+          chart,
       ],
     );
   }
