@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -30,6 +31,18 @@ final dashboardPublicIpProvider = FutureProvider.autoDispose<String?>((ref) asyn
   final netRepo = ref.watch(networkInfoRepositoryProvider);
   final net = await netRepo.fetchFullSnapshot(includePublicIp: true);
   return net.publicIp?.ipv4;
+});
+
+final liveWifiSignalProvider = StreamProvider.autoDispose<WifiConnectionDetails?>((ref) async* {
+  final wifiRepo = ref.watch(wifiRepositoryProvider);
+  while (true) {
+    try {
+      yield await wifiRepo.getConnectionDetails();
+    } catch (_) {
+      yield null;
+    }
+    await Future<void>.delayed(const Duration(seconds: 2));
+  }
 });
 
 abstract final class _HomeColors {
@@ -95,6 +108,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with TickerProviderStat
   Widget build(BuildContext context) {
     final dashAsync = ref.watch(dashboardProvider);
     final publicIpAsync = ref.watch(dashboardPublicIpProvider);
+    final liveWifi = ref.watch(liveWifiSignalProvider).valueOrNull;
     final isDark = Theme.of(context).brightness == Brightness.dark;
 
     return Scaffold(
@@ -135,22 +149,25 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with TickerProviderStat
                             signalText: 'Unavailable',
                             ssidText: err.toString(),
                           ),
-                          data: (data) => _buildConnectionCard(
-                            isDark: isDark,
-                            isConnected: data.net.isConnected,
-                            networkType: data.net.isConnected ? data.net.networkType : 'Offline',
-                            localIp: data.net.localIpv4 ?? 'Unavailable',
-                            gateway: data.net.gateway ?? 'Unavailable',
-                            publicIp: !data.net.isConnected
-                                ? 'Offline'
-                                : publicIpAsync.when(
-                                    data: (ip) => ip ?? 'Unavailable',
-                                    loading: () => 'Checking...',
-                                    error: (_, __) => 'Unavailable',
-                                  ),
-                            signalText: data.wifi?.rssiDbm != null ? '${data.wifi!.rssiDbm} dBm' : 'Unavailable',
-                            ssidText: data.wifi?.ssid,
-                          ),
+                          data: (data) {
+                            final activeWifi = liveWifi ?? data.wifi;
+                            return _buildConnectionCard(
+                              isDark: isDark,
+                              isConnected: data.net.isConnected,
+                              networkType: data.net.isConnected ? data.net.networkType : 'Offline',
+                              localIp: data.net.localIpv4 ?? 'Unavailable',
+                              gateway: data.net.gateway ?? 'Unavailable',
+                              publicIp: !data.net.isConnected
+                                  ? 'Offline'
+                                  : publicIpAsync.when(
+                                      data: (ip) => ip ?? 'Unavailable',
+                                      loading: () => 'Checking...',
+                                      error: (_, __) => 'Unavailable',
+                                    ),
+                              signalText: activeWifi?.rssiDbm != null ? '${activeWifi!.rssiDbm} dBm' : 'Unavailable',
+                              ssidText: activeWifi?.ssid,
+                            );
+                          },
                         ),
                         const SizedBox(height: 14),
                         _buildSectionTitle(
