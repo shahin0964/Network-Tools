@@ -2,6 +2,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import '../../../shared/widgets/network_wave_scaffold.dart';
 import '../../history/data/history_repository.dart';
 import '../../network_info/data/network_info_repository.dart';
 import '../../wifi/data/wifi_repository.dart';
@@ -47,7 +48,6 @@ class HomeScreen extends ConsumerStatefulWidget {
 }
 
 class _HomeScreenState extends ConsumerState<HomeScreen> with TickerProviderStateMixin {
-  late final AnimationController _backgroundController;
   late final AnimationController _pulseController;
   late final AnimationController _refreshController;
   bool _refreshing = false;
@@ -55,11 +55,6 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with TickerProviderStat
   @override
   void initState() {
     super.initState();
-    _backgroundController = AnimationController(
-      vsync: this,
-      duration: const Duration(seconds: 9),
-    )..repeat();
-
     _pulseController = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 1800),
@@ -73,7 +68,6 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with TickerProviderStat
 
   @override
   void dispose() {
-    _backgroundController.dispose();
     _pulseController.dispose();
     _refreshController.dispose();
     super.dispose();
@@ -105,173 +99,110 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with TickerProviderStat
 
     return Scaffold(
       extendBody: true,
-      body: Stack(
-        children: [
-          Positioned.fill(
-            child: AnimatedBuilder(
-              animation: _backgroundController,
-              builder: (context, _) => CustomPaint(
-                painter: BackgroundWavePainter(_backgroundController.value, isDark: isDark),
-              ),
-            ),
-          ),
-          SafeArea(
-            bottom: false,
-            child: Column(
-              children: [
-                _buildHeader(isDark),
-                Expanded(
-                  child: RefreshIndicator(
-                    onRefresh: _refreshNetwork,
-                    child: SingleChildScrollView(
-                      physics: const AlwaysScrollableScrollPhysics(parent: BouncingScrollPhysics()),
-                      padding: const EdgeInsets.fromLTRB(20, 12, 20, 120),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          dashAsync.when(
-                            loading: () => _buildConnectionCard(
-                              isDark: isDark,
-                              isConnected: false,
-                              networkType: 'Checking...',
-                              localIp: '...',
-                              gateway: '...',
-                              publicIp: '...',
-                              signalText: '...',
-                              ssidText: null,
-                            ),
-                            error: (err, _) => _buildConnectionCard(
-                              isDark: isDark,
-                              isConnected: false,
-                              networkType: 'Error',
-                              localIp: 'Unavailable',
-                              gateway: 'Unavailable',
-                              publicIp: 'Unavailable',
-                              signalText: 'Unavailable',
-                              ssidText: err.toString(),
-                            ),
-                            data: (data) => _buildConnectionCard(
-                              isDark: isDark,
-                              isConnected: data.net.isConnected,
-                              networkType: data.net.isConnected ? data.net.networkType : 'Offline',
-                              localIp: data.net.localIpv4 ?? 'Unavailable',
-                              gateway: data.net.gateway ?? 'Unavailable',
-                              publicIp: !data.net.isConnected
-                                  ? 'Offline'
-                                  : publicIpAsync.when(
-                                      data: (ip) => ip ?? 'Unavailable',
-                                      loading: () => 'Checking...',
-                                      error: (_, __) => 'Unavailable',
-                                    ),
-                              signalText: data.wifi?.rssiDbm != null ? '${data.wifi!.rssiDbm} dBm' : 'Unavailable',
-                              ssidText: data.wifi?.ssid,
-                            ),
+      body: AppWaveBackground(
+        child: SafeArea(
+          bottom: false,
+          child: Column(
+            children: [
+              _buildHeader(isDark),
+              Expanded(
+                child: RefreshIndicator(
+                  onRefresh: _refreshNetwork,
+                  child: SingleChildScrollView(
+                    physics: const AlwaysScrollableScrollPhysics(parent: BouncingScrollPhysics()),
+                    padding: const EdgeInsets.fromLTRB(16, 4, 16, 98),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        dashAsync.when(
+                          loading: () => _buildConnectionCard(
+                            isDark: isDark,
+                            isConnected: false,
+                            networkType: 'Checking...',
+                            localIp: '...',
+                            gateway: '...',
+                            publicIp: '...',
+                            signalText: '...',
+                            ssidText: null,
                           ),
-                          const SizedBox(height: 30),
-                          _buildSectionTitle(
-                            isDark,
-                            'Quick Tools',
-                            trailing: 'All Tools',
-                            onTrailingTap: () => context.go('/tools'),
+                          error: (err, _) => _buildConnectionCard(
+                            isDark: isDark,
+                            isConnected: false,
+                            networkType: 'Error',
+                            localIp: 'Unavailable',
+                            gateway: 'Unavailable',
+                            publicIp: 'Unavailable',
+                            signalText: 'Unavailable',
+                            ssidText: err.toString(),
                           ),
-                          const SizedBox(height: 16),
-                          _buildQuickTools(isDark),
-                          const SizedBox(height: 32),
-                          _buildDiagnostics(isDark, dashAsync.valueOrNull?.recent ?? const []),
-                          const SizedBox(height: 20),
-                        ],
-                      ),
+                          data: (data) => _buildConnectionCard(
+                            isDark: isDark,
+                            isConnected: data.net.isConnected,
+                            networkType: data.net.isConnected ? data.net.networkType : 'Offline',
+                            localIp: data.net.localIpv4 ?? 'Unavailable',
+                            gateway: data.net.gateway ?? 'Unavailable',
+                            publicIp: !data.net.isConnected
+                                ? 'Offline'
+                                : publicIpAsync.when(
+                                    data: (ip) => ip ?? 'Unavailable',
+                                    loading: () => 'Checking...',
+                                    error: (_, __) => 'Unavailable',
+                                  ),
+                            signalText: data.wifi?.rssiDbm != null ? '${data.wifi!.rssiDbm} dBm' : 'Unavailable',
+                            ssidText: data.wifi?.ssid,
+                          ),
+                        ),
+                        const SizedBox(height: 14),
+                        _buildSectionTitle(
+                          isDark,
+                          'Quick Tools',
+                          trailing: 'All Tools',
+                          onTrailingTap: () => context.go('/tools'),
+                        ),
+                        const SizedBox(height: 10),
+                        _buildQuickTools(isDark),
+                        const SizedBox(height: 14),
+                        _buildDiagnostics(isDark, dashAsync.valueOrNull?.recent ?? const []),
+                      ],
                     ),
                   ),
                 ),
-              ],
-            ),
+              ),
+            ],
           ),
-        ],
+        ),
       ),
     );
   }
 
   Widget _buildHeader(bool isDark) {
-    final titleColor = isDark ? Colors.white : _HomeColors.navy;
-    final subColor = isDark ? const Color(0xFF94A3B8) : _HomeColors.muted;
     final btnBg = isDark ? const Color(0xFF161B22) : Colors.white;
-
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(22, 14, 22, 10),
-      child: Row(
-        children: [
-          Container(
-            height: 60,
-            width: 60,
-            decoration: BoxDecoration(
-              shape: BoxShape.circle,
-              gradient: const LinearGradient(
-                colors: [Color(0xFF00BFFF), Color(0xFF0759ED)],
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
-              ),
-              border: Border.all(color: Colors.white, width: 2.5),
-              boxShadow: [
-                BoxShadow(
-                  color: _HomeColors.blue.withValues(alpha: 0.30),
-                  blurRadius: 15,
-                  offset: const Offset(0, 6),
-                ),
-              ],
-            ),
-            child: const Icon(Icons.wifi_rounded, color: Colors.white, size: 34),
-          ),
-          const SizedBox(width: 14),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                RichText(
-                  text: TextSpan(
-                    style: TextStyle(
-                      fontSize: 24,
-                      fontWeight: FontWeight.w900,
-                      color: titleColor,
-                      letterSpacing: -0.6,
-                    ),
-                    children: const [
-                      TextSpan(text: 'Network '),
-                      TextSpan(text: 'Tools', style: TextStyle(color: _HomeColors.blue)),
-                    ],
-                  ),
-                ),
-                const SizedBox(height: 3),
-                Text(
-                  'Scan • Diagnose • Optimize',
-                  style: TextStyle(color: subColor, fontSize: 13, fontWeight: FontWeight.w500),
-                ),
-              ],
+    return NetworkPageHeader(
+      icon: Icons.wifi_rounded,
+      titleFirst: 'Network',
+      titleSecond: 'Tools',
+      subtitle: 'Scan • Diagnose • Optimize',
+      trailing: AnimatedBuilder(
+        animation: _refreshController,
+        builder: (_, child) => Transform.rotate(
+          angle: _refreshController.value * math.pi * 2,
+          child: child,
+        ),
+        child: Material(
+          color: btnBg,
+          shape: const CircleBorder(),
+          elevation: 4,
+          shadowColor: _HomeColors.blue.withValues(alpha: 0.15),
+          child: InkWell(
+            customBorder: const CircleBorder(),
+            onTap: _refreshNetwork,
+            child: const SizedBox(
+              height: 42,
+              width: 42,
+              child: Icon(Icons.refresh_rounded, color: _HomeColors.blue, size: 24),
             ),
           ),
-          AnimatedBuilder(
-            animation: _refreshController,
-            builder: (_, child) => Transform.rotate(
-              angle: _refreshController.value * math.pi * 2,
-              child: child,
-            ),
-            child: Material(
-              color: btnBg,
-              shape: const CircleBorder(),
-              elevation: 4,
-              shadowColor: _HomeColors.blue.withValues(alpha: 0.15),
-              child: InkWell(
-                customBorder: const CircleBorder(),
-                onTap: _refreshNetwork,
-                child: const SizedBox(
-                  height: 50,
-                  width: 50,
-                  child: Icon(Icons.refresh_rounded, color: _HomeColors.blue, size: 28),
-                ),
-              ),
-            ),
-          ),
-        ],
+        ),
       ),
     );
   }
@@ -308,14 +239,14 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with TickerProviderStat
       child: Column(
         children: [
           Padding(
-            padding: const EdgeInsets.fromLTRB(19, 16, 17, 14),
+            padding: const EdgeInsets.fromLTRB(16, 10, 14, 10),
             child: Row(
               children: [
                 AnimatedBuilder(
                   animation: _pulseController,
                   builder: (_, __) => Container(
-                    height: 12,
-                    width: 12,
+                    height: 10,
+                    width: 10,
                     decoration: BoxDecoration(
                       color: isConnected ? _HomeColors.green : const Color(0xFFFA4D56),
                       shape: BoxShape.circle,
@@ -323,22 +254,22 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with TickerProviderStat
                         BoxShadow(
                           color: (isConnected ? _HomeColors.green : const Color(0xFFFA4D56))
                               .withValues(alpha: 0.3 + _pulseController.value * 0.5),
-                          blurRadius: 12,
-                          spreadRadius: 3,
+                          blurRadius: 10,
+                          spreadRadius: 2,
                         ),
                       ],
                     ),
                   ),
                 ),
-                const SizedBox(width: 12),
+                const SizedBox(width: 10),
                 const Expanded(
                   child: Text(
                     'Connection Posture',
-                    style: TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.w800),
+                    style: TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.w800),
                   ),
                 ),
                 Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
                   decoration: BoxDecoration(
                     color: isConnected ? const Color(0xFF0DCC6C) : const Color(0xFFDA1E28),
                     borderRadius: BorderRadius.circular(30),
@@ -348,10 +279,10 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with TickerProviderStat
                       Icon(
                         networkType == 'Cellular' ? Icons.cell_tower_rounded : Icons.wifi_rounded,
                         color: Colors.white,
-                        size: 18,
+                        size: 16,
                       ),
-                      const SizedBox(width: 6),
-                      Text(networkType, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
+                      const SizedBox(width: 5),
+                      Text(networkType, style: const TextStyle(color: Colors.white, fontSize: 12.5, fontWeight: FontWeight.bold)),
                     ],
                   ),
                 ),
@@ -360,24 +291,24 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with TickerProviderStat
           ),
           Container(
             margin: const EdgeInsets.fromLTRB(2, 0, 2, 2),
-            padding: const EdgeInsets.fromLTRB(14, 20, 14, 20),
+            padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
             decoration: BoxDecoration(
               color: innerBg,
-              borderRadius: BorderRadius.circular(27),
+              borderRadius: BorderRadius.circular(24),
             ),
             child: LayoutBuilder(
               builder: (context, constraints) {
                 return Row(
                   children: [
                     SizedBox(
-                      width: constraints.maxWidth * 0.34,
+                      width: constraints.maxWidth * 0.31,
                       child: _buildWifiAnimation(isDark, isConnected),
                     ),
                     Container(
-                      height: 195,
+                      height: 128,
                       width: 1.5,
                       color: dividerColor,
-                      margin: const EdgeInsets.symmetric(horizontal: 12),
+                      margin: const EdgeInsets.symmetric(horizontal: 10),
                     ),
                     Expanded(
                       child: Column(
@@ -414,25 +345,25 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with TickerProviderStat
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
             SizedBox(
-              height: 125,
-              width: 125,
+              height: 88,
+              width: 88,
               child: Stack(
                 alignment: Alignment.center,
                 children: [
                   Container(
-                    height: 125,
-                    width: 125,
+                    height: 88,
+                    width: 88,
                     decoration: BoxDecoration(
                       shape: BoxShape.circle,
                       color: _HomeColors.blue.withValues(alpha: 0.04),
-                      border: Border.all(color: _HomeColors.blue.withValues(alpha: 0.08), width: 10),
+                      border: Border.all(color: _HomeColors.blue.withValues(alpha: 0.08), width: 8),
                     ),
                   ),
                   Transform.scale(
                     scale: scale,
                     child: Container(
-                      height: 92,
-                      width: 92,
+                      height: 66,
+                      width: 66,
                       decoration: BoxDecoration(
                         shape: BoxShape.circle,
                         gradient: LinearGradient(
@@ -441,22 +372,22 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with TickerProviderStat
                               : const [Color(0xFFE8F3FF), Color(0xFFD4E8FF)],
                         ),
                         boxShadow: [
-                          BoxShadow(color: _HomeColors.blue.withValues(alpha: 0.16), blurRadius: 20),
+                          BoxShadow(color: _HomeColors.blue.withValues(alpha: 0.16), blurRadius: 14),
                         ],
                       ),
                       child: Icon(
                         isConnected ? Icons.wifi_rounded : Icons.wifi_off_rounded,
                         color: isConnected ? _HomeColors.blue : const Color(0xFFFA4D56),
-                        size: 62,
+                        size: 44,
                       ),
                     ),
                   ),
                 ],
               ),
             ),
-            const SizedBox(height: 12),
+            const SizedBox(height: 8),
             Container(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
               decoration: BoxDecoration(
                 color: isConnected ? const Color(0xFFD6FFE5) : const Color(0xFFFFE5E7),
                 borderRadius: BorderRadius.circular(30),
@@ -495,27 +426,27 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with TickerProviderStat
     final displayValue = (subtitle != null && subtitle.isNotEmpty) ? '$value ($subtitle)' : value;
 
     return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 9),
+      padding: const EdgeInsets.symmetric(vertical: 4.5),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.center,
         children: [
-          Icon(icon, color: _HomeColors.blue, size: 19),
-          const SizedBox(width: 8),
+          Icon(icon, color: _HomeColors.blue, size: 17),
+          const SizedBox(width: 7),
           Text(
             title,
-            style: TextStyle(color: subColor, fontSize: 12, fontWeight: FontWeight.w600),
+            style: TextStyle(color: subColor, fontSize: 11.5, fontWeight: FontWeight.w600),
           ),
-          const SizedBox(width: 8),
+          const SizedBox(width: 6),
           Expanded(
             child: Text(
               displayValue,
               textAlign: TextAlign.end,
-              maxLines: 2,
+              maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: TextStyle(
                 color: valColor,
                 fontWeight: FontWeight.w800,
-                fontSize: 12.5,
+                fontSize: 12,
               ),
             ),
           ),
@@ -528,15 +459,15 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with TickerProviderStat
     return Row(
       children: [
         Container(
-          height: 30,
-          width: 5,
+          height: 22,
+          width: 4.5,
           decoration: BoxDecoration(color: _HomeColors.blue, borderRadius: BorderRadius.circular(10)),
         ),
-        const SizedBox(width: 12),
+        const SizedBox(width: 10),
         Expanded(
           child: Text(
             title,
-            style: TextStyle(fontSize: 21, fontWeight: FontWeight.w900, color: isDark ? Colors.white : _HomeColors.navy),
+            style: TextStyle(fontSize: 18, fontWeight: FontWeight.w900, color: isDark ? Colors.white : _HomeColors.navy),
           ),
         ),
         if (trailing != null)
@@ -574,9 +505,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with TickerProviderStat
       itemCount: tools.length,
       gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
         crossAxisCount: 3,
-        crossAxisSpacing: 10,
-        mainAxisSpacing: 11,
-        childAspectRatio: 2.25,
+        crossAxisSpacing: 8,
+        mainAxisSpacing: 8,
+        childAspectRatio: 2.55,
       ),
       itemBuilder: (context, index) {
         final item = tools[index];
@@ -605,36 +536,36 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with TickerProviderStat
       child: Column(
         children: [
           Container(
-            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 18),
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 11),
             decoration: const BoxDecoration(
-              borderRadius: BorderRadius.vertical(top: Radius.circular(29)),
+              borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
               gradient: LinearGradient(colors: [Color(0xFF082B70), Color(0xFF0878F9)]),
             ),
             child: Row(
               children: [
-                const Icon(Icons.signal_cellular_alt_rounded, color: Colors.white, size: 28),
-                const SizedBox(width: 12),
+                const Icon(Icons.signal_cellular_alt_rounded, color: Colors.white, size: 22),
+                const SizedBox(width: 10),
                 const Expanded(
                   child: Text(
                     'Latest Diagnostics',
-                    style: TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.w900),
+                    style: TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.w900),
                   ),
                 ),
-                const Icon(Icons.monitor_heart_outlined, color: Color(0xFF42CFFF), size: 26),
+                const Icon(Icons.monitor_heart_outlined, color: Color(0xFF42CFFF), size: 22),
                 const SizedBox(width: 8),
                 InkWell(
                   onTap: () => context.go('/history'),
-                  child: const Text('See All →', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
+                  child: const Text('See All →', style: TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.bold)),
                 ),
               ],
             ),
           ),
           Container(
             width: double.infinity,
-            padding: const EdgeInsets.fromLTRB(18, 14, 18, 14),
+            padding: const EdgeInsets.fromLTRB(14, 8, 14, 8),
             decoration: BoxDecoration(
               color: bodyBg,
-              borderRadius: const BorderRadius.vertical(bottom: Radius.circular(29)),
+              borderRadius: const BorderRadius.vertical(bottom: Radius.circular(24)),
             ),
             child: recent.isEmpty
                 ? const Padding(
@@ -675,24 +606,24 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with TickerProviderStat
     final valColor = isDark ? const Color(0xFFE2E8F0) : _HomeColors.navy;
 
     return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 8),
+      padding: const EdgeInsets.symmetric(vertical: 4),
       child: Column(
         children: [
           Row(
             children: [
               Container(
-                height: 42,
-                width: 42,
+                height: 34,
+                width: 34,
                 decoration: BoxDecoration(color: color.withValues(alpha: 0.12), shape: BoxShape.circle),
-                child: Icon(icon, color: color, size: 22),
+                child: Icon(icon, color: color, size: 18),
               ),
-              const SizedBox(width: 12),
+              const SizedBox(width: 10),
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(title, style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: textColor)),
-                    if (subtitle.isNotEmpty) Text(subtitle, style: TextStyle(color: subColor, fontSize: 12)),
+                    Text(title, style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: textColor)),
+                    if (subtitle.isNotEmpty) Text(subtitle, style: TextStyle(color: subColor, fontSize: 11)),
                   ],
                 ),
               ),
@@ -701,14 +632,14 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with TickerProviderStat
                 child: Text(
                   result,
                   textAlign: TextAlign.end,
-                  style: TextStyle(color: valColor, fontSize: 12, fontWeight: FontWeight.w800),
+                  style: TextStyle(color: valColor, fontSize: 11.5, fontWeight: FontWeight.w800),
                 ),
               ),
             ],
           ),
           if (!last)
             Padding(
-              padding: const EdgeInsets.only(left: 54, top: 10),
+              padding: const EdgeInsets.only(left: 44, top: 6),
               child: Divider(color: isDark ? const Color(0xFF28303D) : const Color(0xFFE7EDFA), height: 1),
             ),
         ],
@@ -797,66 +728,4 @@ class _AnimatedToolCardState extends State<_AnimatedToolCard> {
   }
 }
 
-class BackgroundWavePainter extends CustomPainter {
-  BackgroundWavePainter(this.animation, {required this.isDark});
-
-  final double animation;
-  final bool isDark;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final paint = Paint()
-      ..style = PaintingStyle.fill
-      ..isAntiAlias = true;
-
-    paint.shader = LinearGradient(
-      begin: Alignment.topLeft,
-      end: Alignment.bottomRight,
-      colors: isDark
-          ? const [Color(0xFF0E1117), Color(0xFF111827), Color(0xFF0E1117)]
-          : const [Color(0xFFF8FAFF), Color(0xFFEAF2FF), Color(0xFFF5F8FF)],
-    ).createShader(Rect.fromLTWH(0, 0, size.width, size.height));
-
-    canvas.drawRect(Offset.zero & size, paint);
-    paint.shader = null;
-
-    final offset = math.sin(animation * math.pi * 2) * 30;
-    final path1 = Path()
-      ..moveTo(0, size.height * 0.76 + offset)
-      ..cubicTo(
-        size.width * 0.3,
-        size.height * 0.68 + offset,
-        size.width * 0.65,
-        size.height * 0.84 - offset,
-        size.width,
-        size.height * 0.73 + offset,
-      )
-      ..lineTo(size.width, size.height)
-      ..lineTo(0, size.height)
-      ..close();
-
-    paint.color = (isDark ? const Color(0xFF0F62FE) : const Color(0xFFB9D7FF)).withValues(alpha: isDark ? 0.08 : 0.22);
-    canvas.drawPath(path1, paint);
-
-    final path2 = Path()
-      ..moveTo(0, size.height * 0.84 - offset)
-      ..cubicTo(
-        size.width * 0.35,
-        size.height * 0.75 - offset,
-        size.width * 0.7,
-        size.height * 0.94 + offset,
-        size.width,
-        size.height * 0.81 - offset,
-      )
-      ..lineTo(size.width, size.height)
-      ..lineTo(0, size.height)
-      ..close();
-
-    paint.color = (isDark ? const Color(0xFF009D9A) : const Color(0xFF80B9FF)).withValues(alpha: isDark ? 0.07 : 0.18);
-    canvas.drawPath(path2, paint);
-  }
-
-  @override
-  bool shouldRepaint(covariant BackgroundWavePainter oldDelegate) =>
-      oldDelegate.animation != animation || oldDelegate.isDark != isDark;
-}
+// BackgroundWavePainter is now shared via lib/shared/widgets/network_wave_scaffold.dart

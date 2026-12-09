@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/storage/database_helper.dart';
 import '../../../core/widgets/info_card.dart';
+import '../../../shared/widgets/network_wave_scaffold.dart';
 import '../data/settings_repository.dart';
 
 class SettingsScreen extends ConsumerWidget {
@@ -13,91 +14,108 @@ class SettingsScreen extends ConsumerWidget {
     final notifier = ref.read(settingsNotifierProvider.notifier);
 
     return Scaffold(
-      appBar: AppBar(title: const Text('Settings')),
-      body: ListView(
-        padding: const EdgeInsets.all(16),
-        children: [
-          InfoCard(
-            title: 'Appearance',
+      extendBody: true,
+      body: AppWaveBackground(
+        child: SafeArea(
+          bottom: false,
+          child: Column(
             children: [
-              SegmentedButton<ThemeMode>(
-                segments: const [
-                  ButtonSegment(value: ThemeMode.system, label: Text('System')),
-                  ButtonSegment(value: ThemeMode.light, label: Text('Light')),
-                  ButtonSegment(value: ThemeMode.dark, label: Text('Dark')),
-                ],
-                selected: {settings.themeMode},
-                onSelectionChanged: (s) => notifier.setThemeMode(s.first),
+              const NetworkPageHeader(
+                icon: Icons.settings_rounded,
+                titleFirst: 'App',
+                titleSecond: 'Settings',
+                subtitle: 'Theme, diagnostic defaults & privacy',
               ),
-            ],
-          ),
-          const SizedBox(height: 12),
-          InfoCard(
-            title: 'Diagnostic Defaults',
-            children: [
-              ListTile(
-                contentPadding: EdgeInsets.zero,
-                title: const Text('Socket Timeout'),
-                subtitle: Text('${settings.defaultTimeoutMs} ms'),
-                trailing: DropdownButton<int>(
-                  value: settings.defaultTimeoutMs,
-                  items: const [
-                    DropdownMenuItem(value: 1000, child: Text('1000 ms')),
-                    DropdownMenuItem(value: 2000, child: Text('2000 ms')),
-                    DropdownMenuItem(value: 3000, child: Text('3000 ms')),
-                    DropdownMenuItem(value: 5000, child: Text('5000 ms')),
+              Expanded(
+                child: ListView(
+                  padding: const EdgeInsets.fromLTRB(16, 4, 16, 105),
+                  children: [
+                    InfoCard(
+                      title: 'Appearance',
+                      children: [
+                        SegmentedButton<ThemeMode>(
+                          segments: const [
+                            ButtonSegment(value: ThemeMode.system, label: Text('System')),
+                            ButtonSegment(value: ThemeMode.light, label: Text('Light')),
+                            ButtonSegment(value: ThemeMode.dark, label: Text('Dark')),
+                          ],
+                          selected: {settings.themeMode},
+                          onSelectionChanged: (s) => notifier.setThemeMode(s.first),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 12),
+                    InfoCard(
+                      title: 'Diagnostic Defaults',
+                      children: [
+                        ListTile(
+                          contentPadding: EdgeInsets.zero,
+                          title: const Text('Socket Timeout'),
+                          subtitle: Text('${settings.defaultTimeoutMs} ms'),
+                          trailing: DropdownButton<int>(
+                            value: settings.defaultTimeoutMs,
+                            items: const [
+                              DropdownMenuItem(value: 1000, child: Text('1000 ms')),
+                              DropdownMenuItem(value: 2000, child: Text('2000 ms')),
+                              DropdownMenuItem(value: 3000, child: Text('3000 ms')),
+                              DropdownMenuItem(value: 5000, child: Text('5000 ms')),
+                            ],
+                            onChanged: (v) {
+                              if (v != null) notifier.setDefaultTimeoutMs(v);
+                            },
+                          ),
+                        ),
+                        ListTile(
+                          contentPadding: EdgeInsets.zero,
+                          title: const Text('Default Ping Count'),
+                          subtitle: Text('${settings.defaultPingCount} packets'),
+                          trailing: DropdownButton<int>(
+                            value: settings.defaultPingCount,
+                            items: const [
+                              DropdownMenuItem(value: 4, child: Text('4')),
+                              DropdownMenuItem(value: 5, child: Text('5')),
+                              DropdownMenuItem(value: 10, child: Text('10')),
+                            ],
+                            onChanged: (v) {
+                              if (v != null) notifier.setDefaultPingCount(v);
+                            },
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 12),
+                    InfoCard(
+                      title: 'Privacy & External Services',
+                      children: [
+                        ListTile(
+                          contentPadding: EdgeInsets.zero,
+                          leading: const Icon(Icons.privacy_tip_outlined),
+                          title: const Text('Privacy Policy & Transparency'),
+                          subtitle: const Text('No telemetry, no background tracking, HTTPS external lookups'),
+                          onTap: () => _showPrivacyDialog(context),
+                        ),
+                        ListTile(
+                          contentPadding: EdgeInsets.zero,
+                          leading: Icon(Icons.delete_outline, color: Theme.of(context).colorScheme.error),
+                          title: const Text('Clear Local History'),
+                          subtitle: const Text('Delete all saved diagnostic runs and monitor events'),
+                          onTap: () async {
+                            await ref.read(databaseHelperProvider).clearAllHistory();
+                            if (context.mounted) {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                const SnackBar(content: Text('Local history cleared.')),
+                              );
+                            }
+                          },
+                        ),
+                      ],
+                    ),
                   ],
-                  onChanged: (v) {
-                    if (v != null) notifier.setDefaultTimeoutMs(v);
-                  },
                 ),
               ),
-              ListTile(
-                contentPadding: EdgeInsets.zero,
-                title: const Text('Default Ping Count'),
-                subtitle: Text('${settings.defaultPingCount} packets'),
-                trailing: DropdownButton<int>(
-                  value: settings.defaultPingCount,
-                  items: const [
-                    DropdownMenuItem(value: 4, child: Text('4')),
-                    DropdownMenuItem(value: 5, child: Text('5')),
-                    DropdownMenuItem(value: 10, child: Text('10')),
-                  ],
-                  onChanged: (v) {
-                    if (v != null) notifier.setDefaultPingCount(v);
-                  },
-                ),
-              ),
             ],
           ),
-          const SizedBox(height: 12),
-          InfoCard(
-            title: 'Privacy & External Services',
-            children: [
-              ListTile(
-                contentPadding: EdgeInsets.zero,
-                leading: const Icon(Icons.privacy_tip_outlined),
-                title: const Text('Privacy Policy & Transparency'),
-                subtitle: const Text('No telemetry, no background tracking, HTTPS external lookups'),
-                onTap: () => _showPrivacyDialog(context),
-              ),
-              ListTile(
-                contentPadding: EdgeInsets.zero,
-                leading: Icon(Icons.delete_outline, color: Theme.of(context).colorScheme.error),
-                title: const Text('Clear Local History'),
-                subtitle: const Text('Delete all saved diagnostic runs and monitor events'),
-                onTap: () async {
-                  await ref.read(databaseHelperProvider).clearAllHistory();
-                  if (context.mounted) {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(content: Text('Local history cleared.')),
-                    );
-                  }
-                },
-              ),
-            ],
-          ),
-        ],
+        ),
       ),
     );
   }

@@ -7,6 +7,7 @@ import '../../../core/storage/database_helper.dart';
 import '../../../core/widgets/info_card.dart';
 import '../../../core/widgets/state_views.dart';
 import '../../../core/widgets/status_badge.dart';
+import '../../../shared/widgets/network_wave_scaffold.dart';
 import '../data/vpn_monitor_repository.dart';
 import '../domain/vpn_monitor_models.dart';
 
@@ -84,49 +85,57 @@ class _MonitorScreenState extends ConsumerState<MonitorScreen> {
     final vpnState = ref.watch(vpnMonitorControllerProvider);
 
     return Scaffold(
-      appBar: AppBar(
-        title: const Text('Network Monitor'),
-        actions: [
-          if (vpnState.isRunning)
-            Padding(
-              padding: const EdgeInsets.only(right: 12),
-              child: StatusBadge(
-                label: vpnState.mode == 'GAME' ? 'GAME VPN ON' : 'ALL APPS VPN ON',
-                tone: BadgeTone.success,
+      extendBody: true,
+      body: AppWaveBackground(
+        child: SafeArea(
+          bottom: false,
+          child: Column(
+            children: [
+              NetworkPageHeader(
+                icon: Icons.monitor_heart_rounded,
+                titleFirst: 'Network',
+                titleSecond: 'Monitor',
+                subtitle: 'Live traffic, Game VPN & All Apps monitor',
+                trailing: vpnState.isRunning
+                    ? StatusBadge(
+                        label: vpnState.mode == 'GAME' ? 'GAME VPN ON' : 'ALL APPS VPN ON',
+                        tone: BadgeTone.success,
+                      )
+                    : null,
               ),
-            ),
-        ],
-      ),
-      body: Column(
-        children: [
-          SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
-            child: SegmentedButton<String>(
-              segments: const [
-                ButtonSegment(value: 'overview', label: Text('Overview')),
-                ButtonSegment(value: 'game', label: Text('Game Monitor')),
-                ButtonSegment(value: 'all_apps', label: Text('All Apps')),
-                ButtonSegment(value: 'sessions', label: Text('Sessions')),
-              ],
-              selected: {_tab},
-              onSelectionChanged: (s) => setState(() => _tab = s.first),
-            ),
+              SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                padding: const EdgeInsets.fromLTRB(16, 4, 16, 6),
+                child: SegmentedButton<String>(
+                  segments: const [
+                    ButtonSegment(value: 'overview', label: Text('Overview')),
+                    ButtonSegment(value: 'game', label: Text('Game Monitor')),
+                    ButtonSegment(value: 'all_apps', label: Text('All Apps')),
+                    ButtonSegment(value: 'sessions', label: Text('Sessions')),
+                  ],
+                  selected: {_tab},
+                  onSelectionChanged: (s) => setState(() => _tab = s.first),
+                ),
+              ),
+              if (vpnState.errorMessage != null)
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+                  child: StatusBadge(label: vpnState.errorMessage!, tone: BadgeTone.error),
+                ),
+              Expanded(
+                child: Padding(
+                  padding: const EdgeInsets.only(bottom: 90),
+                  child: switch (_tab) {
+                    'game' => _buildGameMonitor(vpnState),
+                    'all_apps' => _buildAllAppsMonitor(vpnState),
+                    'sessions' => _buildSessionsTab(),
+                    _ => _buildOverviewTab(),
+                  },
+                ),
+              ),
+            ],
           ),
-          if (vpnState.errorMessage != null)
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
-              child: StatusBadge(label: vpnState.errorMessage!, tone: BadgeTone.error),
-            ),
-          Expanded(
-            child: switch (_tab) {
-              'game' => _buildGameMonitor(vpnState),
-              'all_apps' => _buildAllAppsMonitor(vpnState),
-              'sessions' => _buildSessionsTab(),
-              _ => _buildOverviewTab(),
-            },
-          ),
-        ],
+        ),
       ),
     );
   }

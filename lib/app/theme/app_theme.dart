@@ -1,14 +1,14 @@
 import 'package:flutter/material.dart';
 
 abstract final class AppTheme {
-  static const Color primaryBlue = Color(0xFF0F62FE);
+  static const Color primaryBlue = Color(0xFF0878F9);
   static const Color accentTeal = Color(0xFF009D9A);
 
-  static const Color _lightBg = Color(0xFFF4F6F9);
+  static const Color _lightBg = Color(0xFFF3F7FF);
   static const Color _lightCard = Color(0xFFFFFFFF);
-  static const Color _lightBorder = Color(0xFFE0E4EC);
-  static const Color _lightText = Color(0xFF161616);
-  static const Color _lightSubtext = Color(0xFF525252);
+  static const Color _lightBorder = Color(0xFFDCE7FA);
+  static const Color _lightText = Color(0xFF101D48);
+  static const Color _lightSubtext = Color(0xFF697797);
 
   static const Color _darkBg = Color(0xFF0E1117);
   static const Color _darkCard = Color(0xFF161B22);

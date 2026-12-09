@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
+import '../../../shared/widgets/network_wave_scaffold.dart';
 
 class ToolItem {
   const ToolItem({
@@ -123,6 +124,7 @@ class _ToolsScreenState extends State<ToolsScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     final filtered = _query.trim().isEmpty
         ? _tools
         : _tools
@@ -132,49 +134,87 @@ class _ToolsScreenState extends State<ToolsScreen> {
             .toList();
 
     return Scaffold(
-      appBar: AppBar(title: const Text('Tools')),
-      body: Column(
-        children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
-            child: TextField(
-              decoration: const InputDecoration(
-                hintText: 'Search network tools...',
-                prefixIcon: Icon(Icons.search_rounded),
+      extendBody: true,
+      body: AppWaveBackground(
+        child: SafeArea(
+          bottom: false,
+          child: Column(
+            children: [
+              const NetworkPageHeader(
+                icon: Icons.handyman_rounded,
+                titleFirst: 'Network',
+                titleSecond: 'Toolbox',
+                subtitle: 'All diagnostics, scanners & utilities',
               ),
-              onChanged: (v) => setState(() => _query = v),
-            ),
-          ),
-          Expanded(
-            child: ListView.separated(
-              padding: const EdgeInsets.all(16),
-              itemCount: filtered.length,
-              separatorBuilder: (_, __) => const SizedBox(height: 10),
-              itemBuilder: (context, index) {
-                final tool = filtered[index];
-                return Card(
-                  child: ListTile(
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
-                    contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
-                    leading: Container(
-                      width: 44,
-                      height: 44,
-                      decoration: BoxDecoration(
-                        color: Theme.of(context).colorScheme.primary.withValues(alpha: 0.12),
-                        borderRadius: BorderRadius.circular(14),
-                      ),
-                      child: Icon(tool.icon, color: Theme.of(context).colorScheme.primary),
-                    ),
-                    title: Text(tool.title, style: const TextStyle(fontWeight: FontWeight.w600)),
-                    subtitle: Text(tool.subtitle),
-                    trailing: const Icon(Icons.chevron_right_rounded),
-                    onTap: () => context.go(tool.route),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+                child: TextField(
+                  decoration: const InputDecoration(
+                    hintText: 'Search network tools...',
+                    prefixIcon: Icon(Icons.search_rounded, color: AppBrandColors.blue),
                   ),
-                );
-              },
-            ),
+                  onChanged: (v) => setState(() => _query = v),
+                ),
+              ),
+              Expanded(
+                child: ListView.separated(
+                  padding: const EdgeInsets.fromLTRB(16, 4, 16, 105),
+                  itemCount: filtered.length,
+                  separatorBuilder: (_, __) => const SizedBox(height: 10),
+                  itemBuilder: (context, index) {
+                    final tool = filtered[index];
+                    return Container(
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(22),
+                        gradient: LinearGradient(
+                          begin: Alignment.topLeft,
+                          end: Alignment.bottomRight,
+                          colors: isDark
+                              ? const [Color(0xFF1B2332), Color(0xFF141A24)]
+                              : [Colors.white, const Color(0xFFE6F0FF).withValues(alpha: 0.7)],
+                        ),
+                        border: Border.all(
+                          color: isDark ? const Color(0xFF28303D) : Colors.white,
+                          width: 1.5,
+                        ),
+                        boxShadow: [
+                          BoxShadow(
+                            color: AppBrandColors.blue.withValues(alpha: isDark ? 0.08 : 0.10),
+                            blurRadius: 12,
+                            offset: const Offset(0, 4),
+                          ),
+                        ],
+                      ),
+                      child: ListTile(
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
+                        contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+                        leading: Container(
+                          width: 44,
+                          height: 44,
+                          decoration: BoxDecoration(
+                            color: AppBrandColors.blue.withValues(alpha: 0.12),
+                            borderRadius: BorderRadius.circular(14),
+                          ),
+                          child: Icon(tool.icon, color: AppBrandColors.blue),
+                        ),
+                        title: Text(
+                          tool.title,
+                          style: TextStyle(
+                            fontWeight: FontWeight.w700,
+                            color: isDark ? Colors.white : AppBrandColors.navy,
+                          ),
+                        ),
+                        subtitle: Text(tool.subtitle),
+                        trailing: const Icon(Icons.chevron_right_rounded, color: AppBrandColors.blue),
+                        onTap: () => context.go(tool.route),
+                      ),
+                    );
+                  },
+                ),
+              ),
+            ],
           ),
-        ],
+        ),
       ),
     );
   }
