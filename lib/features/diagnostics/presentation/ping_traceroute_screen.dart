@@ -57,7 +57,7 @@ class _PingTracerouteScreenState extends ConsumerState<PingTracerouteScreen> {
 
   Future<void> _toggleSaveCurrentHost() async {
     final host = _hostCtrl.text.trim();
-    if (host.isEmpty || !HostValidator.isValidHost(host)) {
+    if (host.isEmpty || !HostValidator.isValidHostOrIp(host)) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Enter a valid IP or domain to save.')),
       );

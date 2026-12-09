@@ -133,7 +133,7 @@ class _LivePingScreenState extends ConsumerState<LivePingScreen> {
   Future<void> _addHost(String raw) async {
     final host = raw.trim();
     if (host.isEmpty) return;
-    if (!HostValidator.isValidHost(host)) {
+    if (!HostValidator.isValidHostOrIp(host)) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(content: Text('Please enter a valid IP address or domain name.')),
