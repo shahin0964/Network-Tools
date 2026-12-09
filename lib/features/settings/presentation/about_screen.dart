@@ -231,13 +231,6 @@ class AboutScreen extends ConsumerWidget {
                               ),
                             ],
                           ),
-                          const SizedBox(height: 8),
-                          Center(
-                            child: Text(
-                              'facebook.com/md.shahin0964  •  $_telegramHandle',
-                              style: TextStyle(fontSize: 11, color: muted, fontFamily: 'monospace'),
-                            ),
-                          ),
                         ],
                       ),
                     ),
