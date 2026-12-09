@@ -148,22 +148,25 @@ class SpeedTestRepository {
 
         Future<void> runDlWorker() async {
           while (!dlStopToken.isCancelled && dlSw.elapsedMilliseconds < _downloadDurationMs) {
+            var workerLastReceived = 0;
             try {
-              final res = await _dio.get<ResponseBody>(
-                _downloadUrl,
+              await _dio.get<List<int>>(
+                '$_downloadUrl&r=${DateTime.now().microsecondsSinceEpoch}',
                 cancelToken: dlStopToken,
                 options: Options(
-                  responseType: ResponseType.stream,
+                  responseType: ResponseType.bytes,
                   receiveTimeout: const Duration(seconds: 15),
+                  headers: const {'Accept-Encoding': 'identity', 'Cache-Control': 'no-cache'},
                 ),
+                onReceiveProgress: (received, _) {
+                  if (dlStopToken.isCancelled) return;
+                  final delta = received - workerLastReceived;
+                  if (delta > 0) {
+                    dlTotalBytes += delta;
+                    workerLastReceived = received;
+                  }
+                },
               );
-              final stream = res.data?.stream;
-              if (stream != null) {
-                await for (final chunk in stream) {
-                  if (dlStopToken.isCancelled) break;
-                  dlTotalBytes += chunk.length;
-                }
-              }
             } on DioException catch (e) {
               if (CancelToken.isCancel(e)) break;
             } catch (_) {

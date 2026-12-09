@@ -155,13 +155,21 @@ class _SpeedTestScreenState extends ConsumerState<SpeedTestScreen> {
     final cardBg = isDark ? const Color(0xFF161B22) : Colors.white;
     final borderColor = isDark ? const Color(0xFF28303D) : Colors.white;
 
+    final allPoints = [..._dlPoints, ..._ulPoints];
+    final rawMax = allPoints.isEmpty ? 100.0 : allPoints.reduce((a, b) => a > b ? a : b);
+    final chartMaxY = rawMax <= 10
+        ? 10.0
+        : rawMax <= 50
+            ? ((rawMax / 10).ceil() * 10).toDouble()
+            : ((rawMax / 50).ceil() * 50).toDouble();
+
     return Scaffold(
       extendBody: true,
       body: AppWaveBackground(
         child: SafeArea(
           bottom: false,
           child: Padding(
-            padding: const EdgeInsets.fromLTRB(14, 6, 14, 94),
+            padding: const EdgeInsets.fromLTRB(14, 4, 14, 114),
             child: Column(
               children: [
                 // Compact Header matching Home style
@@ -256,17 +264,19 @@ class _SpeedTestScreenState extends ConsumerState<SpeedTestScreen> {
                           Expanded(
                             child: _compactStat(
                               isDark,
-                              'SSID / Net',
-                              (wifi != null && wifi.isConnected) ? (wifi.ssid ?? 'Wi-Fi') : (net?.networkType ?? 'Offline'),
+                              'SSID / Signal',
+                              (wifi != null && wifi.isConnected)
+                                  ? '${wifi.ssid ?? 'Wi-Fi'}${wifi.rssiDbm != null ? ' (${wifi.rssiDbm} dBm)' : ''}'
+                                  : (net?.networkType ?? 'Offline'),
                             ),
                           ),
                           const SizedBox(width: 10),
                           Expanded(
                             child: _compactStat(
                               isDark,
-                              'Signal / BSSID',
-                              (wifi != null && wifi.isConnected)
-                                  ? '${wifi.rssiDbm ?? '—'} dBm${wifi.bssid != null ? ' • ${wifi.bssid}' : ''}'
+                              'Router BSSID (MAC)',
+                              (wifi != null && wifi.isConnected && wifi.bssid != null)
+                                  ? wifi.bssid!
                                   : 'Unavailable',
                             ),
                           ),
@@ -364,17 +374,30 @@ class _SpeedTestScreenState extends ConsumerState<SpeedTestScreen> {
                         Expanded(
                           child: (_dlPoints.length >= 2 || _ulPoints.length >= 2)
                               ? Padding(
-                                  padding: const EdgeInsets.only(top: 8, bottom: 6),
+                                  padding: const EdgeInsets.only(top: 6, bottom: 4),
                                   child: LineChart(
                                     LineChartData(
                                       minY: 0,
+                                      maxY: chartMaxY,
                                       gridData: const FlGridData(show: true, drawVerticalLine: false),
                                       borderData: FlBorderData(show: false),
-                                      titlesData: const FlTitlesData(
-                                        topTitles: AxisTitles(sideTitles: SideTitles(showTitles: false)),
-                                        rightTitles: AxisTitles(sideTitles: SideTitles(showTitles: false)),
-                                        bottomTitles: AxisTitles(sideTitles: SideTitles(showTitles: false)),
-                                        leftTitles: AxisTitles(sideTitles: SideTitles(showTitles: true, reservedSize: 38)),
+                                      titlesData: FlTitlesData(
+                                        topTitles: const AxisTitles(sideTitles: SideTitles(showTitles: false)),
+                                        rightTitles: const AxisTitles(sideTitles: SideTitles(showTitles: false)),
+                                        bottomTitles: const AxisTitles(sideTitles: SideTitles(showTitles: false)),
+                                        leftTitles: AxisTitles(
+                                          sideTitles: SideTitles(
+                                            showTitles: true,
+                                            reservedSize: 40,
+                                            getTitlesWidget: (value, meta) => Text(
+                                              value.toInt().toString(),
+                                              style: TextStyle(
+                                                fontSize: 10,
+                                                color: isDark ? const Color(0xFF94A3B8) : AppBrandColors.muted,
+                                              ),
+                                            ),
+                                          ),
+                                        ),
                                       ),
                                       lineBarsData: [
                                         if (_dlPoints.length >= 2)
