@@ -484,6 +484,7 @@ class _MonitorScreenState extends ConsumerState<MonitorScreen> {
   Future<void> _pickApp() async {
     final selected = await showModalBottomSheet<InstalledAppInfo>(
       context: context,
+      useRootNavigator: true,
       isScrollControlled: true,
       builder: (ctx) => const _InstalledAppPickerSheet(),
     );
@@ -495,6 +496,7 @@ class _MonitorScreenState extends ConsumerState<MonitorScreen> {
   void _showRemoteIpDetails(String ip, List<VpnFlowRecord> flows, RemoteIpLatency? lat) {
     showModalBottomSheet<void>(
       context: context,
+      useRootNavigator: true,
       builder: (ctx) => Padding(
         padding: const EdgeInsets.all(20),
         child: ListView(

@@ -301,14 +301,14 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with TickerProviderStat
                 return Row(
                   children: [
                     SizedBox(
-                      width: constraints.maxWidth * 0.31,
+                      width: constraints.maxWidth * 0.28,
                       child: _buildWifiAnimation(isDark, isConnected),
                     ),
                     Container(
                       height: 128,
                       width: 1.5,
                       color: dividerColor,
-                      margin: const EdgeInsets.symmetric(horizontal: 10),
+                      margin: const EdgeInsets.symmetric(horizontal: 8),
                     ),
                     Expanded(
                       child: Column(
@@ -423,31 +423,46 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with TickerProviderStat
   Widget _infoRow(bool isDark, IconData icon, String title, String value, {String? subtitle}) {
     final valColor = isDark ? Colors.white : _HomeColors.navy;
     final subColor = isDark ? const Color(0xFF94A3B8) : _HomeColors.muted;
-    final displayValue = (subtitle != null && subtitle.isNotEmpty) ? '$value ($subtitle)' : value;
 
     return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 4.5),
+      padding: const EdgeInsets.symmetric(vertical: 4),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.center,
         children: [
           Icon(icon, color: _HomeColors.blue, size: 17),
-          const SizedBox(width: 7),
+          const SizedBox(width: 6),
           Text(
             title,
             style: TextStyle(color: subColor, fontSize: 11.5, fontWeight: FontWeight.w600),
           ),
           const SizedBox(width: 6),
           Expanded(
-            child: Text(
-              displayValue,
-              textAlign: TextAlign.end,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                color: valColor,
-                fontWeight: FontWeight.w800,
-                fontSize: 12,
-              ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: [
+                Text(
+                  value,
+                  textAlign: TextAlign.end,
+                  softWrap: true,
+                  style: TextStyle(
+                    color: valColor,
+                    fontWeight: FontWeight.w800,
+                    fontSize: 12,
+                  ),
+                ),
+                if (subtitle != null && subtitle.isNotEmpty)
+                  Text(
+                    subtitle,
+                    textAlign: TextAlign.end,
+                    maxLines: 2,
+                    softWrap: true,
+                    style: TextStyle(
+                      color: subColor,
+                      fontWeight: FontWeight.w600,
+                      fontSize: 10.5,
+                    ),
+                  ),
+              ],
             ),
           ),
         ],

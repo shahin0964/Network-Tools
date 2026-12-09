@@ -54,6 +54,7 @@ class _PingTracerouteScreenState extends ConsumerState<PingTracerouteScreen> {
 
     await showModalBottomSheet<void>(
       context: context,
+      useRootNavigator: true,
       isScrollControlled: true,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setModalState) => Padding(
@@ -307,7 +308,7 @@ class _PingTracerouteScreenState extends ConsumerState<PingTracerouteScreen> {
         ],
       ),
       body: ListView(
-        padding: const EdgeInsets.all(16),
+        padding: const EdgeInsets.fromLTRB(16, 12, 16, 110),
         children: [
           SegmentedButton<String>(
             segments: const [
@@ -418,10 +419,22 @@ class _PingTracerouteScreenState extends ConsumerState<PingTracerouteScreen> {
             ],
           ),
         ),
-        const Divider(height: 1),
+        const SizedBox(height: 4),
         for (final s in _pingSamples)
-          Padding(
-            padding: const EdgeInsets.symmetric(vertical: 6),
+          Container(
+            margin: const EdgeInsets.only(top: 6),
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            decoration: BoxDecoration(
+              color: Theme.of(context).brightness == Brightness.dark
+                  ? const Color(0xFF1C2536)
+                  : const Color(0xFFEEF4FF),
+              borderRadius: BorderRadius.circular(999),
+              border: Border.all(
+                color: Theme.of(context).brightness == Brightness.dark
+                    ? const Color(0xFF2A364F)
+                    : const Color(0xFFD6E5FF),
+              ),
+            ),
             child: Row(
               children: [
                 Expanded(

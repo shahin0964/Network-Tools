@@ -567,10 +567,10 @@ class _SpeedTestScreenState extends ConsumerState<SpeedTestScreen> {
         ),
         Text(
           value,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
+          maxLines: 2,
+          softWrap: true,
           style: TextStyle(
-            fontSize: 12,
+            fontSize: 11.5,
             fontWeight: FontWeight.w800,
             fontFamily: 'monospace',
             color: isDark ? Colors.white : AppBrandColors.navy,

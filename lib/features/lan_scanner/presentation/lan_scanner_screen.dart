@@ -291,6 +291,7 @@ class _LanScannerScreenState extends ConsumerState<LanScannerScreen> {
   void _showHostActions(LanHostResult host) {
     showModalBottomSheet<void>(
       context: context,
+      useRootNavigator: true,
       builder: (ctx) => Padding(
         padding: const EdgeInsets.fromLTRB(16, 16, 16, 24),
         child: Column(
