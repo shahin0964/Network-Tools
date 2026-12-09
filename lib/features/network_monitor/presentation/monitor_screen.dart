@@ -23,11 +23,13 @@ class _MonitorScreenState extends ConsumerState<MonitorScreen> {
 
   // Existing Overview state
   StreamSubscription<Map<String, dynamic>>? _sub;
+  Timer? _usageTimer;
   Map<String, dynamic>? _latest;
   String? _lastNetworkType;
   Map<String, InstalledAppInfo> _appIcons = const {};
-  final Map<String, ({int rx, int tx, int tsMs})> _prevAppCounters = {};
-  final Map<String, ({int rxPerSec, int txPerSec})> _liveAppSpeeds = {};
+  bool _hasUsageAccess = false;
+  bool _usageChecked = false;
+  List<Map<String, dynamic>> _usageApps = const [];
 
   // Game & All Apps filters
   InstalledAppInfo? _selectedGame;
@@ -39,6 +41,8 @@ class _MonitorScreenState extends ConsumerState<MonitorScreen> {
   void initState() {
     super.initState();
     _loadAppIcons();
+    _pollAppUsage();
+    _usageTimer = Timer.periodic(const Duration(seconds: 2), (_) => _pollAppUsage());
     _sub = ref.read(nativeChannelProvider).monitorStream().listen((data) {
       if (!mounted) return;
       final eventType = (data['eventType'] as String?) ?? 'TICK';
@@ -52,6 +56,26 @@ class _MonitorScreenState extends ConsumerState<MonitorScreen> {
       _lastNetworkType = netType;
       setState(() => _latest = data);
     });
+  }
+
+  Future<void> _pollAppUsage() async {
+    try {
+      final res = await ref.read(nativeChannelProvider).invokeMap('getAppNetworkUsage', {'windowHours': 24});
+      if (!mounted) return;
+      final granted = res['hasPermission'] as bool? ?? false;
+      final raw = res['apps'] as List<dynamic>? ?? const [];
+      setState(() {
+        _usageChecked = true;
+        _hasUsageAccess = granted;
+        _usageApps = raw.map((e) => Map<String, dynamic>.from(e as Map)).toList();
+      });
+    } catch (_) {}
+  }
+
+  Future<void> _openUsageSettings() async {
+    try {
+      await ref.read(nativeChannelProvider).invokeMap('openUsageAccessSettings');
+    } catch (_) {}
   }
 
   Future<void> _loadAppIcons() async {
@@ -79,6 +103,7 @@ class _MonitorScreenState extends ConsumerState<MonitorScreen> {
   @override
   void dispose() {
     _sub?.cancel();
+    _usageTimer?.cancel();
     super.dispose();
   }
 
@@ -98,44 +123,9 @@ class _MonitorScreenState extends ConsumerState<MonitorScreen> {
     return '${(bps / (1024 * 1024)).toStringAsFixed(2)} MB/s';
   }
 
-  void _updateAppSpeeds(List<VpnFlowRecord> flows) {
-    final nowMs = DateTime.now().millisecondsSinceEpoch;
-    final totals = <String, ({int rx, int tx})>{};
-    for (final f in flows) {
-      final prev = totals[f.packageName];
-      totals[f.packageName] = (
-        rx: (prev?.rx ?? 0) + f.bytesRx,
-        tx: (prev?.tx ?? 0) + f.bytesTx,
-      );
-    }
-    for (final entry in totals.entries) {
-      final pkg = entry.key;
-      final cur = entry.value;
-      final old = _prevAppCounters[pkg];
-      if (old != null) {
-        final dtMs = (nowMs - old.tsMs).clamp(1, 60000);
-        if (dtMs >= 500) {
-          final dRx = (cur.rx - old.rx).clamp(0, 1 << 50);
-          final dTx = (cur.tx - old.tx).clamp(0, 1 << 50);
-          _liveAppSpeeds[pkg] = (
-            rxPerSec: (dRx * 1000) ~/ dtMs,
-            txPerSec: (dTx * 1000) ~/ dtMs,
-          );
-          _prevAppCounters[pkg] = (rx: cur.rx, tx: cur.tx, tsMs: nowMs);
-        }
-      } else {
-        _prevAppCounters[pkg] = (rx: cur.rx, tx: cur.tx, tsMs: nowMs);
-        _liveAppSpeeds[pkg] = (rxPerSec: 0, txPerSec: 0);
-      }
-    }
-  }
-
   @override
   Widget build(BuildContext context) {
     final vpnState = ref.watch(vpnMonitorControllerProvider);
-    if (vpnState.isRunning) {
-      _updateAppSpeeds(vpnState.flows);
-    }
 
     return Scaffold(
       extendBody: true,
@@ -182,7 +172,7 @@ class _MonitorScreenState extends ConsumerState<MonitorScreen> {
                     'game' => _buildGameMonitor(vpnState),
                     'all_apps' => _buildAllAppsMonitor(vpnState),
                     'sessions' => _buildSessionsTab(),
-                    _ => _buildOverviewTab(vpnState),
+                    _ => _buildOverviewTab(),
                   },
                 ),
               ),
@@ -193,31 +183,11 @@ class _MonitorScreenState extends ConsumerState<MonitorScreen> {
     );
   }
 
-  Widget _buildOverviewTab(VpnMonitorState vpnState) {
+  Widget _buildOverviewTab() {
     final l = _latest;
     final connected = l?['isConnected'] as bool? ?? false;
     final netType = (l?['networkType'] as String?) ?? 'Listening...';
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final controller = ref.read(vpnMonitorControllerProvider.notifier);
-
-    // Aggregate per-app traffic from active VPN flows
-    final byPkg = <String, ({String label, int rx, int tx, int flows})>{};
-    for (final f in vpnState.flows) {
-      final cur = byPkg[f.packageName];
-      byPkg[f.packageName] = (
-        label: f.appLabel,
-        rx: (cur?.rx ?? 0) + f.bytesRx,
-        tx: (cur?.tx ?? 0) + f.bytesTx,
-        flows: (cur?.flows ?? 0) + 1,
-      );
-    }
-    final appRows = byPkg.entries.toList()
-      ..sort((a, b) {
-        final sa = (_liveAppSpeeds[a.key]?.rxPerSec ?? 0) + (_liveAppSpeeds[a.key]?.txPerSec ?? 0);
-        final sb = (_liveAppSpeeds[b.key]?.rxPerSec ?? 0) + (_liveAppSpeeds[b.key]?.txPerSec ?? 0);
-        if (sb != sa) return sb.compareTo(sa);
-        return (b.value.rx + b.value.tx).compareTo(a.value.rx + a.value.tx);
-      });
 
     return ListView(
       padding: const EdgeInsets.all(16),
@@ -284,39 +254,65 @@ class _MonitorScreenState extends ConsumerState<MonitorScreen> {
         ),
         const SizedBox(height: 12),
         InfoCard(
-          title: 'Live App Speed Monitor',
-          trailing: vpnState.isRunning
-              ? TextButton.icon(
-                  onPressed: controller.stopMonitor,
-                  icon: const Icon(Icons.stop_circle_outlined, size: 16),
-                  label: const Text('Stop'),
-                )
+          title: 'Live App Speed & Usage (No VPN)',
+          trailing: _hasUsageAccess
+              ? StatusBadge(label: '${_usageApps.length} Apps', tone: BadgeTone.info)
               : FilledButton.icon(
                   style: FilledButton.styleFrom(
                     padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
                     visualDensity: VisualDensity.compact,
                   ),
-                  onPressed: controller.startAllAppsMonitor,
-                  icon: const Icon(Icons.play_arrow_rounded, size: 16),
-                  label: const Text('Start Live'),
+                  onPressed: _openUsageSettings,
+                  icon: const Icon(Icons.lock_open_rounded, size: 15),
+                  label: const Text('Grant Access'),
                 ),
           children: [
-            if (!vpnState.isRunning)
-              Text(
-                'Tap "Start Live" to monitor real-time per-app download & upload speed with app icons (uses Android local VpnService, no root).',
-                style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                      color: isDark ? const Color(0xFF94A3B8) : AppBrandColors.muted,
-                    ),
+            if (!_usageChecked)
+              const Padding(
+                padding: EdgeInsets.symmetric(vertical: 8),
+                child: Text('Checking Usage Access permission...'),
               )
-            else if (appRows.isEmpty)
-              const Text('Monitoring active — waiting for app network traffic...')
+            else if (!_hasUsageAccess)
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Enable Android "Usage Access" once for Network Tools to monitor per-app download/upload speed and 24h traffic with app icons — no VPN or root required.',
+                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                          color: isDark ? const Color(0xFF94A3B8) : AppBrandColors.muted,
+                        ),
+                  ),
+                  const SizedBox(height: 8),
+                  Row(
+                    children: [
+                      FilledButton.icon(
+                        onPressed: _openUsageSettings,
+                        icon: const Icon(Icons.settings_rounded, size: 16),
+                        label: const Text('Open Usage Access'),
+                      ),
+                      const SizedBox(width: 8),
+                      OutlinedButton.icon(
+                        onPressed: _pollAppUsage,
+                        icon: const Icon(Icons.refresh_rounded, size: 16),
+                        label: const Text('Refresh'),
+                      ),
+                    ],
+                  ),
+                ],
+              )
+            else if (_usageApps.isEmpty)
+              const Text('No per-app traffic recorded in the last 24 hours yet.')
             else
-              for (final entry in appRows)
+              for (final item in _usageApps)
                 Builder(
                   builder: (_) {
-                    final pkg = entry.key;
+                    final pkg = (item['packageName'] as String?) ?? '';
+                    final label = (item['appLabel'] as String?) ?? pkg;
+                    final rx = (item['rxBytes'] as num?)?.toInt() ?? 0;
+                    final tx = (item['txBytes'] as num?)?.toInt() ?? 0;
+                    final rxPerSec = (item['rxBytesPerSec'] as num?)?.toInt() ?? 0;
+                    final txPerSec = (item['txBytesPerSec'] as num?)?.toInt() ?? 0;
                     final info = _appIcons[pkg];
-                    final sp = _liveAppSpeeds[pkg];
                     return ListTile(
                       contentPadding: EdgeInsets.zero,
                       dense: true,
@@ -335,13 +331,13 @@ class _MonitorScreenState extends ConsumerState<MonitorScreen> {
                               child: const Icon(Icons.android_rounded, color: AppBrandColors.blue, size: 20),
                             ),
                       title: Text(
-                        entry.value.label,
+                        label,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13),
                       ),
                       subtitle: Text(
-                        'Total: ↓ ${_formatBytes(entry.value.rx)} • ↑ ${_formatBytes(entry.value.tx)}',
+                        '24h: ↓ ${_formatBytes(rx)} • ↑ ${_formatBytes(tx)}',
                         style: const TextStyle(fontSize: 11),
                       ),
                       trailing: Column(
@@ -349,11 +345,11 @@ class _MonitorScreenState extends ConsumerState<MonitorScreen> {
                         crossAxisAlignment: CrossAxisAlignment.end,
                         children: [
                           Text(
-                            '↓ ${_formatSpeed(sp?.rxPerSec ?? 0)}',
+                            '↓ ${_formatSpeed(rxPerSec)}',
                             style: const TextStyle(fontFamily: 'monospace', fontSize: 11.5, fontWeight: FontWeight.w800, color: AppBrandColors.blue),
                           ),
                           Text(
-                            '↑ ${_formatSpeed(sp?.txPerSec ?? 0)}',
+                            '↑ ${_formatSpeed(txPerSec)}',
                             style: const TextStyle(fontFamily: 'monospace', fontSize: 11, fontWeight: FontWeight.w700, color: Color(0xFF009D9A)),
                           ),
                         ],

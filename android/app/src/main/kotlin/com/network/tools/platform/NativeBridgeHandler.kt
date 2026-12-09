@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.VpnService
 import android.os.Build
+import com.network.tools.network.AppUsageStatsInspector
 import com.network.tools.network.CellularInspector
 import com.network.tools.network.IcmpPingEngine
 import com.network.tools.network.LinkInfoProvider
@@ -45,6 +46,7 @@ class NativeBridgeHandler(
     private val icmpPingEngine = IcmpPingEngine()
     private val monitorStream = NetworkMonitorStream(context)
     private val appAttribution = AppAttribution(context)
+    private val appUsageStatsInspector = AppUsageStatsInspector(context)
 
     private var methodChannel: MethodChannel? = null
     private var monitorEventChannel: EventChannel? = null
@@ -135,6 +137,21 @@ class NativeBridgeHandler(
                             context.startService(stopIntent)
                             result.success(true)
                         }
+                    }
+                    "hasUsageAccess" -> {
+                        val granted = appUsageStatsInspector.hasUsageAccess()
+                        launchMain { result.success(mapOf("granted" to granted)) }
+                    }
+                    "openUsageAccessSettings" -> {
+                        launchMain {
+                            val opened = appUsageStatsInspector.openUsageAccessSettings()
+                            result.success(mapOf("opened" to opened))
+                        }
+                    }
+                    "getAppNetworkUsage" -> {
+                        val hours = call.argument<Int>("windowHours") ?: 24
+                        val data = appUsageStatsInspector.getPerAppNetworkUsage(hours)
+                        launchMain { result.success(data) }
                     }
                     else -> launchMain { result.notImplemented() }
                 }
