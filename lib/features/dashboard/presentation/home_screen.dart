@@ -12,7 +12,7 @@ final dashboardProvider = FutureProvider.autoDispose((ref) async {
   final wifiRepo = ref.watch(wifiRepositoryProvider);
   final historyRepo = ref.watch(historyRepositoryProvider);
 
-  final net = await netRepo.fetchFullSnapshot(includePublicIp: true);
+  final net = await netRepo.fetchFullSnapshot(includePublicIp: false);
   WifiConnectionDetails? wifi;
   try {
     wifi = await wifiRepo.getConnectionDetails();
@@ -23,6 +23,12 @@ final dashboardProvider = FutureProvider.autoDispose((ref) async {
   } catch (_) {}
 
   return (net: net, wifi: wifi, recent: recent);
+});
+
+final dashboardPublicIpProvider = FutureProvider.autoDispose<String?>((ref) async {
+  final netRepo = ref.watch(networkInfoRepositoryProvider);
+  final net = await netRepo.fetchFullSnapshot(includePublicIp: true);
+  return net.publicIp?.ipv4;
 });
 
 abstract final class _HomeColors {
@@ -79,6 +85,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with TickerProviderStat
     _refreshController.repeat();
     try {
       ref.invalidate(dashboardProvider);
+      ref.invalidate(dashboardPublicIpProvider);
       await ref.read(dashboardProvider.future);
     } catch (_) {
     } finally {
@@ -93,6 +100,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with TickerProviderStat
   @override
   Widget build(BuildContext context) {
     final dashAsync = ref.watch(dashboardProvider);
+    final publicIpAsync = ref.watch(dashboardPublicIpProvider);
     final isDark = Theme.of(context).brightness == Brightness.dark;
 
     return Scaffold(
@@ -148,7 +156,13 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with TickerProviderStat
                               networkType: data.net.isConnected ? data.net.networkType : 'Offline',
                               localIp: data.net.localIpv4 ?? 'Unavailable',
                               gateway: data.net.gateway ?? 'Unavailable',
-                              publicIp: data.net.publicIp?.ipv4 ?? (data.net.isConnected ? 'Unavailable' : 'Offline'),
+                              publicIp: !data.net.isConnected
+                                  ? 'Offline'
+                                  : publicIpAsync.when(
+                                      data: (ip) => ip ?? 'Unavailable',
+                                      loading: () => 'Checking...',
+                                      error: (_, __) => 'Unavailable',
+                                    ),
                               signalText: data.wifi?.rssiDbm != null ? '${data.wifi!.rssiDbm} dBm' : 'Unavailable',
                               ssidText: data.wifi?.ssid,
                             ),
