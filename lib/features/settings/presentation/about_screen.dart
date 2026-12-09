@@ -153,9 +153,9 @@ class AboutScreen extends ConsumerWidget {
                               Container(
                                 height: 48,
                                 width: 48,
-                                decoration: BoxDecoration(
+                                decoration: const BoxDecoration(
                                   shape: BoxShape.circle,
-                                  gradient: const LinearGradient(
+                                  gradient: LinearGradient(
                                     colors: [Color(0xFF00BFFF), Color(0xFF0759ED)],
                                   ),
                                 ),
