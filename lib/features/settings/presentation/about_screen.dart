@@ -88,15 +88,14 @@ class AboutScreen extends ConsumerWidget {
                       ),
                       child: Column(
                         children: [
-                          Container(
-                            height: 68,
-                            width: 68,
-                            decoration: BoxDecoration(
-                              shape: BoxShape.circle,
-                              color: Colors.white.withValues(alpha: 0.16),
-                              border: Border.all(color: Colors.white, width: 2.5),
+                          ClipRRect(
+                            borderRadius: BorderRadius.circular(18),
+                            child: Image.asset(
+                              'assets/images/app_logo.jpg',
+                              height: 74,
+                              width: 74,
+                              fit: BoxFit.cover,
                             ),
-                            child: const Icon(Icons.wifi_rounded, color: Colors.white, size: 38),
                           ),
                           const SizedBox(height: 12),
                           const Text(

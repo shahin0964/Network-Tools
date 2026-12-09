@@ -17,14 +17,16 @@ import '../../features/network_monitor/presentation/monitor_screen.dart';
 import '../../features/port_scanner/presentation/port_scanner_screen.dart';
 import '../../features/settings/presentation/settings_screen.dart';
 import '../../features/speed_test/presentation/speed_test_screen.dart';
+import '../../features/splash/presentation/splash_screen.dart';
 import '../../features/tools/presentation/tools_screen.dart';
 import '../../features/utilities/presentation/utilities_screen.dart';
 import '../../features/wifi/presentation/wifi_screen.dart';
 
 final appRouterProvider = Provider<GoRouter>((ref) {
   return GoRouter(
-    initialLocation: '/home',
+    initialLocation: '/splash',
     routes: [
+      GoRoute(path: '/splash', builder: (_, __) => const SplashScreen()),
       StatefulShellRoute.indexedStack(
         builder: (context, state, navigationShell) {
           return _AppShell(navigationShell: navigationShell);
