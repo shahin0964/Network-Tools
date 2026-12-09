@@ -2,8 +2,9 @@ import 'package:dio/dio.dart';
 import 'package:fl_chart/fl_chart.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import '../../../core/widgets/info_card.dart';
+import 'package:go_router/go_router.dart';
 import '../../../core/widgets/status_badge.dart';
+import '../../../shared/widgets/network_wave_scaffold.dart';
 import '../../history/data/history_repository.dart';
 import '../../network_info/data/network_info_repository.dart';
 import '../../network_info/domain/network_info_models.dart';
@@ -150,180 +151,409 @@ class _SpeedTestScreenState extends ConsumerState<SpeedTestScreen> {
       liveByteSub = '0 KB/s';
     }
 
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final cardBg = isDark ? const Color(0xFF161B22) : Colors.white;
+    final borderColor = isDark ? const Color(0xFF28303D) : Colors.white;
+
     return Scaffold(
-      appBar: AppBar(
-        title: const Text('Real-Time Speed Test'),
-        actions: [
-          IconButton(
-            tooltip: 'Refresh Network Info',
-            icon: const Icon(Icons.refresh_rounded),
-            onPressed: _running ? null : () => ref.invalidate(_activeNetworkProvider),
-          ),
-        ],
-      ),
-      body: ListView(
-        padding: const EdgeInsets.all(16),
-        children: [
-          InfoCard(
-            title: 'Active Connection',
-            trailing: StatusBadge(
-              label: net == null ? 'Checking...' : (net.isConnected ? net.networkType : 'Offline'),
-              tone: (net?.isConnected ?? false) ? BadgeTone.success : BadgeTone.error,
-            ),
-            children: [
-              if (wifi != null && wifi.isConnected) ...[
-                KeyValueRow(label: 'Wi-Fi SSID', value: wifi.ssid ?? 'Connected (Location/GPS needed for SSID)'),
-                if (wifi.bssid != null) KeyValueRow(label: 'Router BSSID', value: wifi.bssid!, monospace: true),
-                if (wifi.rssiDbm != null) KeyValueRow(label: 'Signal', value: '${wifi.rssiDbm} dBm', monospace: true),
-              ],
-              KeyValueRow(label: 'Local IPv4', value: net?.localIpv4 ?? 'Unavailable', monospace: true),
-              KeyValueRow(label: 'Gateway IP', value: net?.gateway ?? 'Unavailable', monospace: true),
-              const KeyValueRow(label: 'Device MAC', value: 'Restricted by Android OS', copyable: false),
-            ],
-          ),
-          const SizedBox(height: 12),
-          InfoCard(
-            title: 'Live Throughput',
-            trailing: StatusBadge(
-              label: _sample.phase.toUpperCase(),
-              tone: _sample.phase == 'done' ? BadgeTone.success : BadgeTone.info,
-            ),
-            children: [
-              Center(
-                child: Column(
+      extendBody: true,
+      body: AppWaveBackground(
+        child: SafeArea(
+          bottom: false,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(14, 6, 14, 94),
+            child: Column(
+              children: [
+                // Compact Header matching Home style
+                Row(
                   children: [
-                    Text(
-                      liveHeadline,
-                      style: Theme.of(context).textTheme.headlineMedium?.copyWith(
-                            fontFamily: 'monospace',
-                            fontWeight: FontWeight.w800,
-                            color: Theme.of(context).colorScheme.primary,
-                          ),
+                    Material(
+                      color: cardBg,
+                      shape: const CircleBorder(),
+                      elevation: 2,
+                      child: InkWell(
+                        customBorder: const CircleBorder(),
+                        onTap: () => context.canPop() ? context.pop() : context.go('/tools'),
+                        child: const SizedBox(
+                          height: 38,
+                          width: 38,
+                          child: Icon(Icons.arrow_back_rounded, color: AppBrandColors.blue, size: 20),
+                        ),
+                      ),
                     ),
-                    Text(
-                      liveByteSub,
-                      style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                            fontFamily: 'monospace',
-                            color: Theme.of(context).colorScheme.secondary,
-                            fontWeight: FontWeight.w700,
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: RichText(
+                        text: TextSpan(
+                          style: TextStyle(
+                            fontSize: 19,
+                            fontWeight: FontWeight.w900,
+                            color: isDark ? Colors.white : AppBrandColors.navy,
                           ),
+                          children: const [
+                            TextSpan(text: 'Real-Time '),
+                            TextSpan(text: 'Speed Test', style: TextStyle(color: AppBrandColors.blue)),
+                          ],
+                        ),
+                      ),
                     ),
-                    const SizedBox(height: 4),
-                    Text(
-                      _sample.phase == 'download'
-                          ? 'Live Download Stream (10s • 4x parallel)'
-                          : _sample.phase == 'upload'
-                              ? 'Live Upload Stream (8s • 3x parallel)'
-                              : _sample.phase == 'latency'
-                                  ? 'Measuring Router & Internet Latency...'
-                                  : _sample.phase == 'done'
-                                      ? 'Test Complete'
-                                      : 'Ready to test active connection',
-                      style: Theme.of(context).textTheme.bodySmall,
+                    Material(
+                      color: cardBg,
+                      shape: const CircleBorder(),
+                      elevation: 2,
+                      child: InkWell(
+                        customBorder: const CircleBorder(),
+                        onTap: _running ? null : () => ref.invalidate(_activeNetworkProvider),
+                        child: const SizedBox(
+                          height: 38,
+                          width: 38,
+                          child: Icon(Icons.refresh_rounded, color: AppBrandColors.blue, size: 20),
+                        ),
+                      ),
                     ),
                   ],
                 ),
-              ),
-              if (_running) ...[
-                const SizedBox(height: 12),
-                LinearProgressIndicator(value: _sample.progressFraction > 0 ? _sample.progressFraction : null),
-              ],
-              if (_dlPoints.length >= 2 || _ulPoints.length >= 2) ...[
-                const SizedBox(height: 14),
-                SizedBox(
-                  height: 140,
-                  child: LineChart(
-                    LineChartData(
-                      minY: 0,
-                      gridData: const FlGridData(show: true, drawVerticalLine: false),
-                      borderData: FlBorderData(show: false),
-                      titlesData: const FlTitlesData(
-                        topTitles: AxisTitles(sideTitles: SideTitles(showTitles: false)),
-                        rightTitles: AxisTitles(sideTitles: SideTitles(showTitles: false)),
-                        bottomTitles: AxisTitles(sideTitles: SideTitles(showTitles: false)),
-                        leftTitles: AxisTitles(sideTitles: SideTitles(showTitles: true, reservedSize: 40)),
+                const SizedBox(height: 8),
+
+                // Compact Active Connection Card
+                Container(
+                  padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+                  decoration: BoxDecoration(
+                    color: cardBg,
+                    borderRadius: BorderRadius.circular(20),
+                    border: Border.all(color: borderColor, width: 1.5),
+                    boxShadow: [
+                      BoxShadow(
+                        color: AppBrandColors.blue.withValues(alpha: isDark ? 0.08 : 0.10),
+                        blurRadius: 10,
+                        offset: const Offset(0, 4),
                       ),
-                      lineBarsData: [
-                        if (_dlPoints.length >= 2)
-                          LineChartBarData(
-                            spots: [for (var i = 0; i < _dlPoints.length; i++) FlSpot(i.toDouble(), _dlPoints[i])],
-                            isCurved: true,
-                            dotData: const FlDotData(show: false),
-                            barWidth: 2.5,
-                            color: Theme.of(context).colorScheme.primary,
+                    ],
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Text(
+                            'Active Connection',
+                            style: TextStyle(
+                              fontSize: 13.5,
+                              fontWeight: FontWeight.w800,
+                              color: isDark ? Colors.white : AppBrandColors.navy,
+                            ),
                           ),
-                        if (_ulPoints.length >= 2)
-                          LineChartBarData(
-                            spots: [for (var i = 0; i < _ulPoints.length; i++) FlSpot(i.toDouble(), _ulPoints[i])],
-                            isCurved: true,
-                            dotData: const FlDotData(show: false),
-                            barWidth: 2.5,
-                            color: Theme.of(context).colorScheme.secondary,
+                          const Spacer(),
+                          StatusBadge(
+                            label: net == null ? 'Checking...' : (net.isConnected ? net.networkType : 'Offline'),
+                            tone: (net?.isConnected ?? false) ? BadgeTone.success : BadgeTone.error,
                           ),
+                        ],
+                      ),
+                      const SizedBox(height: 6),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: _compactStat(
+                              isDark,
+                              'SSID / Net',
+                              (wifi != null && wifi.isConnected) ? (wifi.ssid ?? 'Wi-Fi') : (net?.networkType ?? 'Offline'),
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: _compactStat(
+                              isDark,
+                              'Signal / BSSID',
+                              (wifi != null && wifi.isConnected)
+                                  ? '${wifi.rssiDbm ?? '—'} dBm${wifi.bssid != null ? ' • ${wifi.bssid}' : ''}'
+                                  : 'Unavailable',
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 4),
+                      Row(
+                        children: [
+                          Expanded(child: _compactStat(isDark, 'Local IPv4', net?.localIpv4 ?? 'Unavailable')),
+                          const SizedBox(width: 10),
+                          Expanded(child: _compactStat(isDark, 'Gateway IP', net?.gateway ?? 'Unavailable')),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 8),
+
+                // Live Throughput Card (Expanded to fit remaining space cleanly)
+                Expanded(
+                  child: Container(
+                    padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+                    decoration: BoxDecoration(
+                      color: cardBg,
+                      borderRadius: BorderRadius.circular(20),
+                      border: Border.all(color: borderColor, width: 1.5),
+                      boxShadow: [
+                        BoxShadow(
+                          color: AppBrandColors.blue.withValues(alpha: isDark ? 0.08 : 0.10),
+                          blurRadius: 10,
+                          offset: const Offset(0, 4),
+                        ),
+                      ],
+                    ),
+                    child: Column(
+                      children: [
+                        Row(
+                          children: [
+                            Text(
+                              'Live Throughput',
+                              style: TextStyle(
+                                fontSize: 13.5,
+                                fontWeight: FontWeight.w800,
+                                color: isDark ? Colors.white : AppBrandColors.navy,
+                              ),
+                            ),
+                            const Spacer(),
+                            StatusBadge(
+                              label: _sample.phase.toUpperCase(),
+                              tone: _sample.phase == 'done' ? BadgeTone.success : BadgeTone.info,
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 4),
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          crossAxisAlignment: CrossAxisAlignment.baseline,
+                          textBaseline: TextBaseline.alphabetic,
+                          children: [
+                            Text(
+                              liveHeadline,
+                              style: Theme.of(context).textTheme.headlineSmall?.copyWith(
+                                    fontFamily: 'monospace',
+                                    fontWeight: FontWeight.w900,
+                                    color: AppBrandColors.blue,
+                                  ),
+                            ),
+                            const SizedBox(width: 8),
+                            Text(
+                              liveByteSub,
+                              style: Theme.of(context).textTheme.labelLarge?.copyWith(
+                                    fontFamily: 'monospace',
+                                    color: Theme.of(context).colorScheme.secondary,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                            ),
+                          ],
+                        ),
+                        Text(
+                          _sample.phase == 'download'
+                              ? 'Live Download Stream (10s • 4x parallel)'
+                              : _sample.phase == 'upload'
+                                  ? 'Live Upload Stream (8s • 3x parallel)'
+                                  : _sample.phase == 'latency'
+                                      ? 'Measuring Router & Internet Latency...'
+                                      : _sample.phase == 'done'
+                                          ? 'Test Complete'
+                                          : 'Ready to test active connection',
+                          style: Theme.of(context).textTheme.bodySmall,
+                        ),
+                        if (_running) ...[
+                          const SizedBox(height: 6),
+                          LinearProgressIndicator(value: _sample.progressFraction > 0 ? _sample.progressFraction : null),
+                        ],
+                        Expanded(
+                          child: (_dlPoints.length >= 2 || _ulPoints.length >= 2)
+                              ? Padding(
+                                  padding: const EdgeInsets.only(top: 8, bottom: 6),
+                                  child: LineChart(
+                                    LineChartData(
+                                      minY: 0,
+                                      gridData: const FlGridData(show: true, drawVerticalLine: false),
+                                      borderData: FlBorderData(show: false),
+                                      titlesData: const FlTitlesData(
+                                        topTitles: AxisTitles(sideTitles: SideTitles(showTitles: false)),
+                                        rightTitles: AxisTitles(sideTitles: SideTitles(showTitles: false)),
+                                        bottomTitles: AxisTitles(sideTitles: SideTitles(showTitles: false)),
+                                        leftTitles: AxisTitles(sideTitles: SideTitles(showTitles: true, reservedSize: 38)),
+                                      ),
+                                      lineBarsData: [
+                                        if (_dlPoints.length >= 2)
+                                          LineChartBarData(
+                                            spots: [for (var i = 0; i < _dlPoints.length; i++) FlSpot(i.toDouble(), _dlPoints[i])],
+                                            isCurved: true,
+                                            dotData: const FlDotData(show: false),
+                                            barWidth: 2.5,
+                                            color: AppBrandColors.blue,
+                                          ),
+                                        if (_ulPoints.length >= 2)
+                                          LineChartBarData(
+                                            spots: [for (var i = 0; i < _ulPoints.length; i++) FlSpot(i.toDouble(), _ulPoints[i])],
+                                            isCurved: true,
+                                            dotData: const FlDotData(show: false),
+                                            barWidth: 2.5,
+                                            color: Theme.of(context).colorScheme.secondary,
+                                          ),
+                                      ],
+                                    ),
+                                  ),
+                                )
+                              : Center(
+                                  child: Icon(
+                                    Icons.show_chart_rounded,
+                                    size: 42,
+                                    color: AppBrandColors.blue.withValues(alpha: 0.25),
+                                  ),
+                                ),
+                        ),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: FilledButton.icon(
+                                style: FilledButton.styleFrom(
+                                  padding: const EdgeInsets.symmetric(vertical: 10),
+                                ),
+                                onPressed: _running || !(net?.isConnected ?? false) ? null : () => _confirmAndRun(net),
+                                icon: const Icon(Icons.speed_rounded, size: 18),
+                                label: Text(_running ? 'Testing...' : 'Start Real-Time Test'),
+                              ),
+                            ),
+                            if (_running) ...[
+                              const SizedBox(width: 8),
+                              OutlinedButton(
+                                style: OutlinedButton.styleFrom(
+                                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                                ),
+                                onPressed: () => _cancelToken?.cancel('Cancelled by user'),
+                                child: const Text('Stop'),
+                              ),
+                            ],
+                          ],
+                        ),
+                        if (_error != null) ...[
+                          const SizedBox(height: 6),
+                          StatusBadge(label: _error!, tone: BadgeTone.error),
+                        ],
                       ],
                     ),
                   ),
                 ),
-              ],
-              const SizedBox(height: 12),
-              Row(
-                children: [
-                  Expanded(
-                    child: FilledButton.icon(
-                      onPressed: _running || !(net?.isConnected ?? false) ? null : () => _confirmAndRun(net),
-                      icon: const Icon(Icons.speed_rounded),
-                      label: Text(_running ? 'Testing...' : 'Start Real-Time Test'),
-                    ),
+                const SizedBox(height: 8),
+
+                // Compact 3x2 Measured Summary Card
+                Container(
+                  padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+                  decoration: BoxDecoration(
+                    color: cardBg,
+                    borderRadius: BorderRadius.circular(20),
+                    border: Border.all(color: borderColor, width: 1.5),
+                    boxShadow: [
+                      BoxShadow(
+                        color: AppBrandColors.blue.withValues(alpha: isDark ? 0.08 : 0.10),
+                        blurRadius: 10,
+                        offset: const Offset(0, 4),
+                      ),
+                    ],
                   ),
-                  if (_running) ...[
-                    const SizedBox(width: 8),
-                    OutlinedButton(
-                      onPressed: () => _cancelToken?.cancel('Cancelled by user'),
-                      child: const Text('Stop'),
-                    ),
-                  ],
-                ],
-              ),
-              if (_error != null) ...[
-                const SizedBox(height: 10),
-                StatusBadge(label: _error!, tone: BadgeTone.error),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'Measured Summary',
+                        style: TextStyle(
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w800,
+                          color: isDark ? Colors.white : AppBrandColors.navy,
+                        ),
+                      ),
+                      const SizedBox(height: 6),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: _compactStat(
+                              isDark,
+                              'Download (Avg)',
+                              _sample.downloadAvgMbps != null ? _formatSpeedPair(_sample.downloadAvgMbps!) : '—',
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: _compactStat(
+                              isDark,
+                              'Upload (Avg)',
+                              _sample.uploadAvgMbps != null ? _formatSpeedPair(_sample.uploadAvgMbps!) : '—',
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 4),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: _compactStat(
+                              isDark,
+                              'Router Latency',
+                              _sample.routerLatencyMs != null ? '${_sample.routerLatencyMs!.toStringAsFixed(1)} ms' : '—',
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: _compactStat(
+                              isDark,
+                              'Internet Latency',
+                              _sample.internetLatencyMs != null ? '${_sample.internetLatencyMs!.toStringAsFixed(1)} ms' : '—',
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 4),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: _compactStat(
+                              isDark,
+                              'Jitter',
+                              _sample.jitterMs != null ? '${_sample.jitterMs!.toStringAsFixed(1)} ms' : '—',
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(child: _compactStat(isDark, 'Data Used', '$mbUsed MB')),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
               ],
-            ],
+            ),
           ),
-          const SizedBox(height: 12),
-          InfoCard(
-            title: 'Measured Summary',
-            children: [
-              KeyValueRow(
-                label: 'Download (Avg)',
-                value: _sample.downloadAvgMbps != null ? _formatSpeedPair(_sample.downloadAvgMbps!) : '—',
-                monospace: true,
-              ),
-              KeyValueRow(
-                label: 'Upload (Avg)',
-                value: _sample.uploadAvgMbps != null ? _formatSpeedPair(_sample.uploadAvgMbps!) : '—',
-                monospace: true,
-              ),
-              KeyValueRow(
-                label: 'Router Latency',
-                value: _sample.routerLatencyMs != null ? '${_sample.routerLatencyMs!.toStringAsFixed(1)} ms' : '—',
-                monospace: true,
-              ),
-              KeyValueRow(
-                label: 'Internet Latency',
-                value: _sample.internetLatencyMs != null ? '${_sample.internetLatencyMs!.toStringAsFixed(1)} ms' : '—',
-                monospace: true,
-              ),
-              KeyValueRow(
-                label: 'Jitter',
-                value: _sample.jitterMs != null ? '${_sample.jitterMs!.toStringAsFixed(1)} ms' : '—',
-                monospace: true,
-              ),
-              KeyValueRow(label: 'Data Transferred', value: '$mbUsed MB', monospace: true),
-            ],
-          ),
-        ],
+        ),
       ),
+    );
+  }
+
+  Widget _compactStat(bool isDark, String label, String value) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          label,
+          style: TextStyle(
+            fontSize: 10.5,
+            fontWeight: FontWeight.w600,
+            color: isDark ? const Color(0xFF94A3B8) : AppBrandColors.muted,
+          ),
+        ),
+        Text(
+          value,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(
+            fontSize: 12,
+            fontWeight: FontWeight.w800,
+            fontFamily: 'monospace',
+            color: isDark ? Colors.white : AppBrandColors.navy,
+          ),
+        ),
+      ],
     );
   }
 }
