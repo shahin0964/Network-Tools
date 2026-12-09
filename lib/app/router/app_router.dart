@@ -100,43 +100,99 @@ class _AppShell extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    const activeBlue = Color(0xFF0878F9);
+    const items = [
+      (name: 'Home', icon: Icons.home_rounded),
+      (name: 'Tools', icon: Icons.handyman_rounded),
+      (name: 'Monitor', icon: Icons.monitor_heart_rounded),
+      (name: 'History', icon: Icons.history_rounded),
+      (name: 'Settings', icon: Icons.settings_rounded),
+    ];
+
     return Scaffold(
+      extendBody: true,
       body: navigationShell,
-      bottomNavigationBar: NavigationBar(
-        selectedIndex: navigationShell.currentIndex,
-        onDestinationSelected: (index) {
-          navigationShell.goBranch(
-            index,
-            initialLocation: index == navigationShell.currentIndex,
-          );
-        },
-        destinations: const [
-          NavigationDestination(
-            icon: Icon(Icons.dashboard_outlined),
-            selectedIcon: Icon(Icons.dashboard_rounded),
-            label: 'Home',
+      bottomNavigationBar: Container(
+        margin: const EdgeInsets.fromLTRB(13, 0, 13, 13),
+        padding: const EdgeInsets.symmetric(vertical: 8),
+        decoration: BoxDecoration(
+          color: (isDark ? const Color(0xFF161B22) : Colors.white).withValues(alpha: 0.94),
+          borderRadius: BorderRadius.circular(35),
+          border: Border.all(
+            color: isDark ? const Color(0xFF28303D) : Colors.white,
+            width: 2,
           ),
-          NavigationDestination(
-            icon: Icon(Icons.handyman_outlined),
-            selectedIcon: Icon(Icons.handyman_rounded),
-            label: 'Tools',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.monitor_heart_outlined),
-            selectedIcon: Icon(Icons.monitor_heart_rounded),
-            label: 'Monitor',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.history_outlined),
-            selectedIcon: Icon(Icons.history_rounded),
-            label: 'History',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.settings_outlined),
-            selectedIcon: Icon(Icons.settings_rounded),
-            label: 'Settings',
-          ),
-        ],
+          boxShadow: [
+            BoxShadow(
+              color: activeBlue.withValues(alpha: isDark ? 0.12 : 0.20),
+              blurRadius: 25,
+              offset: const Offset(0, 8),
+            ),
+          ],
+        ),
+        child: Row(
+          children: List.generate(items.length, (index) {
+            final active = navigationShell.currentIndex == index;
+            return Expanded(
+              child: GestureDetector(
+                onTap: () {
+                  navigationShell.goBranch(
+                    index,
+                    initialLocation: index == navigationShell.currentIndex,
+                  );
+                },
+                behavior: HitTestBehavior.opaque,
+                child: AnimatedContainer(
+                  duration: const Duration(milliseconds: 280),
+                  curve: Curves.easeOutCubic,
+                  padding: const EdgeInsets.symmetric(vertical: 4),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      AnimatedContainer(
+                        duration: const Duration(milliseconds: 280),
+                        height: 38,
+                        width: 60,
+                        decoration: BoxDecoration(
+                          color: active
+                              ? (isDark ? activeBlue.withValues(alpha: 0.22) : const Color(0xFFDCEBFF))
+                              : Colors.transparent,
+                          borderRadius: BorderRadius.circular(25),
+                        ),
+                        child: Icon(
+                          items[index].icon,
+                          size: active ? 27 : 25,
+                          color: active ? activeBlue : (isDark ? const Color(0xFF8B949E) : const Color(0xFF50566A)),
+                        ),
+                      ),
+                      const SizedBox(height: 3),
+                      AnimatedDefaultTextStyle(
+                        duration: const Duration(milliseconds: 220),
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: active ? FontWeight.w900 : FontWeight.w500,
+                          color: active ? activeBlue : (isDark ? const Color(0xFF8B949E) : const Color(0xFF555C6E)),
+                        ),
+                        child: Text(items[index].name),
+                      ),
+                      const SizedBox(height: 2),
+                      AnimatedContainer(
+                        duration: const Duration(milliseconds: 220),
+                        height: 3.5,
+                        width: active ? 28 : 0,
+                        decoration: BoxDecoration(
+                          color: activeBlue,
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            );
+          }),
+        ),
       ),
     );
   }

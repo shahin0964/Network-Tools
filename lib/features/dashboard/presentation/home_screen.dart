@@ -1,14 +1,7 @@
-import 'dart:async';
-import 'dart:math';
-import 'package:fl_chart/fl_chart.dart';
+import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
-import '../../../core/network/dio_client.dart';
-import '../../../core/platform/native_channel.dart';
-import '../../../core/widgets/info_card.dart';
-import '../../../core/widgets/status_badge.dart';
-import '../../diagnostics/data/diagnostics_repository.dart';
 import '../../history/data/history_repository.dart';
 import '../../network_info/data/network_info_repository.dart';
 import '../../wifi/data/wifi_repository.dart';
@@ -32,6 +25,14 @@ final dashboardProvider = FutureProvider.autoDispose((ref) async {
   return (net: net, wifi: wifi, recent: recent);
 });
 
+abstract final class _HomeColors {
+  static const blue = Color(0xFF0878F9);
+  static const navy = Color(0xFF101D48);
+  static const text = Color(0xFF17264D);
+  static const muted = Color(0xFF697797);
+  static const green = Color(0xFF13C978);
+}
+
 class HomeScreen extends ConsumerStatefulWidget {
   const HomeScreen({super.key});
 
@@ -39,558 +40,806 @@ class HomeScreen extends ConsumerStatefulWidget {
   ConsumerState<HomeScreen> createState() => _HomeScreenState();
 }
 
-class _HomeScreenState extends ConsumerState<HomeScreen> {
-  double? _routerRttMs;
-  double? _internetRttMs;
-  Timer? _hopTimer;
-  StreamSubscription<Map<String, dynamic>>? _trafficSub;
-
-  int? _prevRx;
-  int? _prevTx;
-  int? _prevTsMs;
-  double _dlKbps = 0;
-  double _ulKbps = 0;
-  final List<double> _dlHistory = [];
-  final List<double> _ulHistory = [];
-
-  final Map<String, double?> _serviceDots = {
-    'CF': null,
-    'GO': null,
-    'FA': null,
-    'DC': null,
-    'GH': null,
-    'CG': null,
-  };
+class _HomeScreenState extends ConsumerState<HomeScreen> with TickerProviderStateMixin {
+  late final AnimationController _backgroundController;
+  late final AnimationController _pulseController;
+  late final AnimationController _refreshController;
+  bool _refreshing = false;
 
   @override
   void initState() {
     super.initState();
-    _probeTopology();
-    _hopTimer = Timer.periodic(const Duration(seconds: 3), (_) => _probeTopology());
-    _trafficSub = ref.read(nativeChannelProvider).monitorStream().listen((data) {
-      if (!mounted) return;
-      final rx = data['totalRxBytes'] as int?;
-      final tx = data['totalTxBytes'] as int?;
-      final ts = data['timestampMs'] as int?;
-      if (rx != null && tx != null && ts != null) {
-        if (_prevRx != null && _prevTx != null && _prevTsMs != null && ts > _prevTsMs!) {
-          final dtSec = (ts - _prevTsMs!) / 1000.0;
-          final dKbs = max(0, rx - _prevRx!) / 1024.0 / dtSec;
-          final uKbs = max(0, tx - _prevTx!) / 1024.0 / dtSec;
-          setState(() {
-            _dlKbps = dKbs;
-            _ulKbps = uKbs;
-            _dlHistory.add(dKbs);
-            _ulHistory.add(uKbs);
-            if (_dlHistory.length > 25) _dlHistory.removeAt(0);
-            if (_ulHistory.length > 25) _ulHistory.removeAt(0);
-          });
-        }
-        _prevRx = rx;
-        _prevTx = tx;
-        _prevTsMs = ts;
-      }
-    });
+    _backgroundController = AnimationController(
+      vsync: this,
+      duration: const Duration(seconds: 9),
+    )..repeat();
+
+    _pulseController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 1800),
+    )..repeat(reverse: true);
+
+    _refreshController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 800),
+    );
   }
 
   @override
   void dispose() {
-    _hopTimer?.cancel();
-    _trafficSub?.cancel();
+    _backgroundController.dispose();
+    _pulseController.dispose();
+    _refreshController.dispose();
     super.dispose();
   }
 
-  Future<void> _probeTopology() async {
-    final dash = ref.read(dashboardProvider).valueOrNull;
-    final gateway = dash?.net.gateway;
-    final diag = ref.read(diagnosticsRepositoryProvider);
-    final dio = ref.read(dioProvider);
-
-    double? routerMs;
-    if (gateway != null && gateway.isNotEmpty) {
-      try {
-        final p = await diag.pingOnce(gateway, 1, timeoutMs: 1000);
-        if (p.success) routerMs = p.rttMs;
-      } catch (_) {}
-    }
-
-    double? netMs;
+  Future<void> _refreshNetwork() async {
+    if (_refreshing) return;
+    setState(() => _refreshing = true);
+    _refreshController.repeat();
     try {
-      final p = await diag.pingOnce('1.1.1.1', 1, timeoutMs: 1200);
-      if (p.success) netMs = p.rttMs;
-    } catch (_) {}
-
-    final quickUrls = {
-      'CF': '1.1.1.1',
-      'GO': '8.8.8.8',
-      'FA': 'https://facebook.com',
-      'DC': 'https://discord.com',
-      'GH': 'https://github.com',
-      'CG': 'https://chatgpt.com',
-    };
-
-    for (final entry in quickUrls.entries) {
-      try {
-        if (!entry.value.startsWith('http')) {
-          final p = await diag.pingOnce(entry.value, 1, timeoutMs: 1000);
-          _serviceDots[entry.key] = p.success ? p.rttMs : null;
-        } else {
-          final sw = Stopwatch()..start();
-          await dio.head<dynamic>(entry.value);
-          sw.stop();
-          _serviceDots[entry.key] = sw.elapsedMilliseconds.toDouble();
-        }
-      } catch (_) {
-        _serviceDots[entry.key] = null;
+      ref.invalidate(dashboardProvider);
+      await ref.read(dashboardProvider.future);
+    } catch (_) {
+    } finally {
+      if (mounted) {
+        _refreshController.stop();
+        _refreshController.reset();
+        setState(() => _refreshing = false);
       }
-    }
-
-    if (mounted) {
-      setState(() {
-        _routerRttMs = routerMs;
-        _internetRttMs = netMs;
-      });
     }
   }
 
   @override
   Widget build(BuildContext context) {
     final dashAsync = ref.watch(dashboardProvider);
-    final theme = Theme.of(context);
-    final scheme = theme.colorScheme;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
 
     return Scaffold(
-      appBar: AppBar(
-        title: const Text('Network Tools', style: TextStyle(fontWeight: FontWeight.w700)),
-        actions: [
-          IconButton(
-            tooltip: 'Refresh',
-            icon: const Icon(Icons.refresh_rounded),
-            onPressed: () {
-              ref.invalidate(dashboardProvider);
-              _probeTopology();
-            },
+      extendBody: true,
+      body: Stack(
+        children: [
+          Positioned.fill(
+            child: AnimatedBuilder(
+              animation: _backgroundController,
+              builder: (context, _) => CustomPaint(
+                painter: BackgroundWavePainter(_backgroundController.value, isDark: isDark),
+              ),
+            ),
+          ),
+          SafeArea(
+            bottom: false,
+            child: Column(
+              children: [
+                _buildHeader(isDark),
+                Expanded(
+                  child: RefreshIndicator(
+                    onRefresh: _refreshNetwork,
+                    child: SingleChildScrollView(
+                      physics: const AlwaysScrollableScrollPhysics(parent: BouncingScrollPhysics()),
+                      padding: const EdgeInsets.fromLTRB(20, 12, 20, 120),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          dashAsync.when(
+                            loading: () => _buildConnectionCard(
+                              isDark: isDark,
+                              isConnected: false,
+                              networkType: 'Checking...',
+                              localIp: '...',
+                              gateway: '...',
+                              publicIp: '...',
+                              signalText: '...',
+                              ssidText: null,
+                            ),
+                            error: (err, _) => _buildConnectionCard(
+                              isDark: isDark,
+                              isConnected: false,
+                              networkType: 'Error',
+                              localIp: 'Unavailable',
+                              gateway: 'Unavailable',
+                              publicIp: 'Unavailable',
+                              signalText: 'Unavailable',
+                              ssidText: err.toString(),
+                            ),
+                            data: (data) => _buildConnectionCard(
+                              isDark: isDark,
+                              isConnected: data.net.isConnected,
+                              networkType: data.net.isConnected ? data.net.networkType : 'Offline',
+                              localIp: data.net.localIpv4 ?? 'Unavailable',
+                              gateway: data.net.gateway ?? 'Unavailable',
+                              publicIp: data.net.publicIp?.ipv4 ?? (data.net.isConnected ? 'Unavailable' : 'Offline'),
+                              signalText: data.wifi?.rssiDbm != null ? '${data.wifi!.rssiDbm} dBm' : 'Unavailable',
+                              ssidText: data.wifi?.ssid,
+                            ),
+                          ),
+                          const SizedBox(height: 30),
+                          _buildSectionTitle(
+                            isDark,
+                            'Quick Tools',
+                            trailing: 'All Tools',
+                            onTrailingTap: () => context.go('/tools'),
+                          ),
+                          const SizedBox(height: 16),
+                          _buildQuickTools(isDark),
+                          const SizedBox(height: 32),
+                          _buildDiagnostics(isDark, dashAsync.valueOrNull?.recent ?? const []),
+                          const SizedBox(height: 20),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
           ),
         ],
       ),
-      body: RefreshIndicator(
-        onRefresh: () async {
-          ref.invalidate(dashboardProvider);
-          await ref.read(dashboardProvider.future);
-          await _probeTopology();
-        },
-        child: ListView(
-          padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
-          children: [
-            dashAsync.when(
-              loading: () => const InfoCard(
-                title: 'Connection Posture',
-                children: [Center(child: Padding(padding: EdgeInsets.all(20), child: CircularProgressIndicator()))],
+    );
+  }
+
+  Widget _buildHeader(bool isDark) {
+    final titleColor = isDark ? Colors.white : _HomeColors.navy;
+    final subColor = isDark ? const Color(0xFF94A3B8) : _HomeColors.muted;
+    final btnBg = isDark ? const Color(0xFF161B22) : Colors.white;
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(22, 14, 22, 10),
+      child: Row(
+        children: [
+          Container(
+            height: 60,
+            width: 60,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              gradient: const LinearGradient(
+                colors: [Color(0xFF00BFFF), Color(0xFF0759ED)],
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
               ),
-              error: (err, _) => InfoCard(
-                title: 'Connection Posture',
-                trailing: const StatusBadge(label: 'Error', tone: BadgeTone.error),
-                children: [Text(err.toString())],
-              ),
-              data: (data) => Container(
-                decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(18),
-                  border: Border.all(color: scheme.outline),
-                  gradient: LinearGradient(
-                    begin: Alignment.topLeft,
-                    end: Alignment.bottomRight,
-                    colors: [
-                      scheme.primary.withValues(alpha: 0.12),
-                      scheme.secondary.withValues(alpha: 0.06),
-                      theme.cardTheme.color ?? scheme.surfaceContainerLow,
+              border: Border.all(color: Colors.white, width: 2.5),
+              boxShadow: [
+                BoxShadow(
+                  color: _HomeColors.blue.withValues(alpha: 0.30),
+                  blurRadius: 15,
+                  offset: const Offset(0, 6),
+                ),
+              ],
+            ),
+            child: const Icon(Icons.wifi_rounded, color: Colors.white, size: 34),
+          ),
+          const SizedBox(width: 14),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                RichText(
+                  text: TextSpan(
+                    style: TextStyle(
+                      fontSize: 24,
+                      fontWeight: FontWeight.w900,
+                      color: titleColor,
+                      letterSpacing: -0.6,
+                    ),
+                    children: const [
+                      TextSpan(text: 'Network '),
+                      TextSpan(text: 'Tools', style: TextStyle(color: _HomeColors.blue)),
                     ],
                   ),
                 ),
-                padding: const EdgeInsets.all(16),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        Icon(
-                          data.net.networkType == 'Wi-Fi' ? Icons.wifi_rounded : Icons.cell_tower_rounded,
-                          size: 20,
-                          color: scheme.primary,
-                        ),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: Text(
-                            data.wifi?.ssid ?? (data.net.isConnected ? data.net.networkType : 'Disconnected'),
-                            style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700),
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        ),
-                        StatusBadge(
-                          label: data.net.isConnected ? '${data.net.networkType} • Online' : 'Offline',
-                          tone: data.net.isConnected ? BadgeTone.success : BadgeTone.error,
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 16),
-                    Row(
-                      children: [
-                        _HopNode(
-                          icon: Icons.smartphone_rounded,
-                          title: 'Device',
-                          sub: data.net.localIpv4 ?? '—',
-                        ),
-                        _HopLink(ms: _routerRttMs),
-                        _HopNode(
-                          icon: Icons.router_rounded,
-                          title: 'Gateway',
-                          sub: data.net.gateway ?? '—',
-                        ),
-                        _HopLink(ms: _internetRttMs),
-                        _HopNode(
-                          icon: Icons.public_rounded,
-                          title: data.net.publicIp?.isp ?? 'Internet',
-                          sub: data.net.publicIp?.ipv4 ?? (data.net.isConnected ? '—' : 'Offline'),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 14),
-                    Row(
-                      children: [
-                        _MiniMetric(
-                          label: 'Signal',
-                          value: data.wifi?.rssiDbm != null ? '${data.wifi!.rssiDbm} dBm' : '—',
-                        ),
-                        const SizedBox(width: 8),
-                        _MiniMetric(
-                          label: 'Link Speed',
-                          value: data.wifi?.linkSpeedMbps != null ? '${data.wifi!.linkSpeedMbps} Mbps' : '—',
-                        ),
-                        const SizedBox(width: 8),
-                        _MiniMetric(
-                          label: 'DNS',
-                          value: data.net.dnsServers.isNotEmpty ? data.net.dnsServers.first : '—',
-                        ),
-                      ],
-                    ),
-                  ],
-                ),
-              ),
-            ),
-            const SizedBox(height: 14),
-            InfoCard(
-              title: 'Live Traffic',
-              trailing: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  _RatePill(label: 'D', value: _formatRate(_dlKbps), color: scheme.primary),
-                  const SizedBox(width: 6),
-                  _RatePill(label: 'U', value: _formatRate(_ulKbps), color: scheme.secondary),
-                ],
-              ),
-              children: [
-                SizedBox(
-                  height: 115,
-                  child: _dlHistory.length < 2
-                      ? const Center(child: Text('Listening for live traffic...'))
-                      : LineChart(
-                          LineChartData(
-                            minY: 0,
-                            gridData: const FlGridData(show: true, drawVerticalLine: false),
-                            borderData: FlBorderData(show: false),
-                            titlesData: const FlTitlesData(
-                              topTitles: AxisTitles(sideTitles: SideTitles(showTitles: false)),
-                              rightTitles: AxisTitles(sideTitles: SideTitles(showTitles: false)),
-                              bottomTitles: AxisTitles(sideTitles: SideTitles(showTitles: false)),
-                              leftTitles: AxisTitles(sideTitles: SideTitles(showTitles: true, reservedSize: 36)),
-                            ),
-                            lineBarsData: [
-                              LineChartBarData(
-                                spots: [for (var i = 0; i < _dlHistory.length; i++) FlSpot(i.toDouble(), _dlHistory[i])],
-                                isCurved: true,
-                                dotData: const FlDotData(show: false),
-                                barWidth: 2.5,
-                                color: scheme.primary,
-                                belowBarData: BarAreaData(
-                                  show: true,
-                                  color: scheme.primary.withValues(alpha: 0.14),
-                                ),
-                              ),
-                              LineChartBarData(
-                                spots: [for (var i = 0; i < _ulHistory.length; i++) FlSpot(i.toDouble(), _ulHistory[i])],
-                                isCurved: true,
-                                dotData: const FlDotData(show: false),
-                                barWidth: 2.0,
-                                color: scheme.secondary,
-                                belowBarData: BarAreaData(
-                                  show: true,
-                                  color: scheme.secondary.withValues(alpha: 0.10),
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
+                const SizedBox(height: 3),
+                Text(
+                  'Scan • Diagnose • Optimize',
+                  style: TextStyle(color: subColor, fontSize: 13, fontWeight: FontWeight.w500),
                 ),
               ],
             ),
-            const SizedBox(height: 14),
-            InfoCard(
-              title: 'Service Latency',
-              trailing: TextButton(
-                onPressed: () => context.go('/tools/service-latency'),
-                child: const Text('View All'),
-              ),
-              children: [
-                GridView.count(
-                  crossAxisCount: 3,
-                  shrinkWrap: true,
-                  physics: const NeverScrollableScrollPhysics(),
-                  mainAxisSpacing: 8,
-                  crossAxisSpacing: 8,
-                  childAspectRatio: 2.2,
-                  children: _serviceDots.entries.map((e) {
-                    final ms = e.value;
-                    final color = ms == null
-                        ? scheme.outline
-                        : ms < 60
-                            ? const Color(0xFF198038)
-                            : ms < 200
-                                ? const Color(0xFFB28600)
-                                : const Color(0xFFDA1E28);
-                    return InkWell(
-                      borderRadius: BorderRadius.circular(16),
-                      onTap: () => context.go('/tools/service-latency'),
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                        decoration: BoxDecoration(
-                          color: scheme.surfaceContainerHighest.withValues(alpha: 0.45),
-                          borderRadius: BorderRadius.circular(16),
-                        ),
-                        child: Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                          children: [
-                            Row(
-                              children: [
-                                Container(
-                                  width: 8,
-                                  height: 8,
-                                  decoration: BoxDecoration(color: color, shape: BoxShape.circle),
-                                ),
-                                const SizedBox(width: 6),
-                                Text(e.key, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 12)),
-                              ],
-                            ),
-                            Text(
-                              ms != null ? '${ms.toStringAsFixed(0)}ms' : '—',
-                              style: TextStyle(fontFamily: 'monospace', fontSize: 11, color: color, fontWeight: FontWeight.w700),
-                            ),
-                          ],
-                        ),
-                      ),
-                    );
-                  }).toList(),
-                ),
-              ],
-            ),
-            const SizedBox(height: 16),
-            Text(
-              'Quick Tools',
-              style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700),
-            ),
-            const SizedBox(height: 10),
-            GridView.count(
-              crossAxisCount: 3,
-              shrinkWrap: true,
-              physics: const NeverScrollableScrollPhysics(),
-              mainAxisSpacing: 10,
-              crossAxisSpacing: 10,
-              childAspectRatio: 1.25,
-              children: [
-                _QuickTile(icon: Icons.speed_rounded, label: 'Speed Test', onTap: () => context.go('/tools/speed-test')),
-                _QuickTile(icon: Icons.wifi_rounded, label: 'Wi-Fi', onTap: () => context.go('/tools/wifi')),
-                _QuickTile(icon: Icons.network_ping_rounded, label: 'Ping', onTap: () => context.go('/tools/ping')),
-                _QuickTile(icon: Icons.lan_rounded, label: 'LAN Scan', onTap: () => context.go('/tools/lan')),
-                _QuickTile(icon: Icons.public_rounded, label: 'Net Info', onTap: () => context.go('/tools/network-info')),
-                _QuickTile(icon: Icons.grid_view_rounded, label: 'All Tools', onTap: () => context.go('/tools')),
-              ],
-            ),
-            const SizedBox(height: 14),
-            dashAsync.maybeWhen(
-              data: (data) => InfoCard(
-                title: 'Latest Diagnostics',
-                trailing: TextButton(
-                  onPressed: () => context.go('/history'),
-                  child: const Text('See All'),
-                ),
-                children: [
-                  if (data.recent.isEmpty)
-                    const Text('No diagnostics run yet.')
-                  else
-                    for (final r in data.recent)
-                      KeyValueRow(label: '${r.toolType} (${r.target})', value: r.summary),
-                ],
-              ),
-              orElse: () => const SizedBox.shrink(),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  String _formatRate(double kbps) {
-    if (kbps >= 1024) return '${(kbps / 1024).toStringAsFixed(2)} MB/s';
-    return '${kbps.toStringAsFixed(1)} KB/s';
-  }
-}
-
-class _HopNode extends StatelessWidget {
-  const _HopNode({required this.icon, required this.title, required this.sub});
-  final IconData icon;
-  final String title;
-  final String sub;
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    return Expanded(
-      flex: 3,
-      child: Column(
-        children: [
-          CircleAvatar(
-            radius: 20,
-            backgroundColor: scheme.primary.withValues(alpha: 0.14),
-            child: Icon(icon, size: 20, color: scheme.primary),
           ),
-          const SizedBox(height: 6),
-          Text(
-            title,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700),
-          ),
-          Text(
-            sub,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(fontFamily: 'monospace', fontSize: 10, color: scheme.onSurfaceVariant),
+          AnimatedBuilder(
+            animation: _refreshController,
+            builder: (_, child) => Transform.rotate(
+              angle: _refreshController.value * math.pi * 2,
+              child: child,
+            ),
+            child: Material(
+              color: btnBg,
+              shape: const CircleBorder(),
+              elevation: 4,
+              shadowColor: _HomeColors.blue.withValues(alpha: 0.15),
+              child: InkWell(
+                customBorder: const CircleBorder(),
+                onTap: _refreshNetwork,
+                child: const SizedBox(
+                  height: 50,
+                  width: 50,
+                  child: Icon(Icons.refresh_rounded, color: _HomeColors.blue, size: 28),
+                ),
+              ),
+            ),
           ),
         ],
       ),
     );
   }
-}
 
-class _HopLink extends StatelessWidget {
-  const _HopLink({this.ms});
-  final double? ms;
+  Widget _buildConnectionCard({
+    required bool isDark,
+    required bool isConnected,
+    required String networkType,
+    required String localIp,
+    required String gateway,
+    required String publicIp,
+    required String signalText,
+    String? ssidText,
+  }) {
+    final innerBg = isDark ? const Color(0xFF161B22).withValues(alpha: 0.96) : Colors.white.withValues(alpha: 0.96);
+    final dividerColor = isDark ? const Color(0xFF28303D) : const Color(0xFFD5E3FA);
 
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    return Expanded(
-      flex: 2,
+    return Container(
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(30),
+        gradient: const LinearGradient(
+          colors: [Color(0xFF082B70), Color(0xFF006BF0), Color(0xFF009CFF)],
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+        ),
+        boxShadow: [
+          BoxShadow(
+            color: _HomeColors.blue.withValues(alpha: 0.23),
+            blurRadius: 22,
+            offset: const Offset(0, 10),
+          ),
+        ],
+      ),
+      child: Column(
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(19, 16, 17, 14),
+            child: Row(
+              children: [
+                AnimatedBuilder(
+                  animation: _pulseController,
+                  builder: (_, __) => Container(
+                    height: 12,
+                    width: 12,
+                    decoration: BoxDecoration(
+                      color: isConnected ? _HomeColors.green : const Color(0xFFFA4D56),
+                      shape: BoxShape.circle,
+                      boxShadow: [
+                        BoxShadow(
+                          color: (isConnected ? _HomeColors.green : const Color(0xFFFA4D56))
+                              .withValues(alpha: 0.3 + _pulseController.value * 0.5),
+                          blurRadius: 12,
+                          spreadRadius: 3,
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                const Expanded(
+                  child: Text(
+                    'Connection Posture',
+                    style: TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.w800),
+                  ),
+                ),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                  decoration: BoxDecoration(
+                    color: isConnected ? const Color(0xFF0DCC6C) : const Color(0xFFDA1E28),
+                    borderRadius: BorderRadius.circular(30),
+                  ),
+                  child: Row(
+                    children: [
+                      Icon(
+                        networkType == 'Cellular' ? Icons.cell_tower_rounded : Icons.wifi_rounded,
+                        color: Colors.white,
+                        size: 18,
+                      ),
+                      const SizedBox(width: 6),
+                      Text(networkType, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+          Container(
+            margin: const EdgeInsets.fromLTRB(2, 0, 2, 2),
+            padding: const EdgeInsets.fromLTRB(14, 20, 14, 20),
+            decoration: BoxDecoration(
+              color: innerBg,
+              borderRadius: BorderRadius.circular(27),
+            ),
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                return Row(
+                  children: [
+                    SizedBox(
+                      width: constraints.maxWidth * 0.34,
+                      child: _buildWifiAnimation(isDark, isConnected),
+                    ),
+                    Container(
+                      height: 195,
+                      width: 1.5,
+                      color: dividerColor,
+                      margin: const EdgeInsets.symmetric(horizontal: 12),
+                    ),
+                    Expanded(
+                      child: Column(
+                        children: [
+                          _infoRow(isDark, Icons.language, 'Local IPv4', localIp),
+                          _infoRow(isDark, Icons.router_rounded, 'Gateway', gateway),
+                          _infoRow(isDark, Icons.verified_user_rounded, 'Public IP', publicIp),
+                          _infoRow(
+                            isDark,
+                            Icons.signal_cellular_alt_rounded,
+                            'Wi-Fi Signal',
+                            signalText,
+                            subtitle: ssidText,
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                );
+              },
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildWifiAnimation(bool isDark, bool isConnected) {
+    return AnimatedBuilder(
+      animation: _pulseController,
+      builder: (_, __) {
+        final scale = 1.0 + _pulseController.value * 0.07;
+        return Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            SizedBox(
+              height: 125,
+              width: 125,
+              child: Stack(
+                alignment: Alignment.center,
+                children: [
+                  Container(
+                    height: 125,
+                    width: 125,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: _HomeColors.blue.withValues(alpha: 0.04),
+                      border: Border.all(color: _HomeColors.blue.withValues(alpha: 0.08), width: 10),
+                    ),
+                  ),
+                  Transform.scale(
+                    scale: scale,
+                    child: Container(
+                      height: 92,
+                      width: 92,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        gradient: LinearGradient(
+                          colors: isDark
+                              ? const [Color(0xFF1E293B), Color(0xFF0F172A)]
+                              : const [Color(0xFFE8F3FF), Color(0xFFD4E8FF)],
+                        ),
+                        boxShadow: [
+                          BoxShadow(color: _HomeColors.blue.withValues(alpha: 0.16), blurRadius: 20),
+                        ],
+                      ),
+                      child: Icon(
+                        isConnected ? Icons.wifi_rounded : Icons.wifi_off_rounded,
+                        color: isConnected ? _HomeColors.blue : const Color(0xFFFA4D56),
+                        size: 62,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 12),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+              decoration: BoxDecoration(
+                color: isConnected ? const Color(0xFFD6FFE5) : const Color(0xFFFFE5E7),
+                borderRadius: BorderRadius.circular(30),
+              ),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Icon(
+                    isConnected ? Icons.check_circle : Icons.cancel,
+                    color: isConnected ? Colors.green : Colors.red,
+                    size: 16,
+                  ),
+                  const SizedBox(width: 4),
+                  Flexible(
+                    child: Text(
+                      isConnected ? 'Connected' : 'Offline',
+                      style: TextStyle(
+                        color: isConnected ? const Color(0xFF087C36) : const Color(0xFF9F1239),
+                        fontWeight: FontWeight.bold,
+                        fontSize: 12,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        );
+      },
+    );
+  }
+
+  Widget _infoRow(bool isDark, IconData icon, String title, String value, {String? subtitle}) {
+    final valColor = isDark ? Colors.white : _HomeColors.navy;
+    final subColor = isDark ? const Color(0xFF94A3B8) : _HomeColors.muted;
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 8),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(icon, color: _HomeColors.blue, size: 21),
+          const SizedBox(width: 9),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(title, style: TextStyle(color: subColor, fontSize: 11, fontWeight: FontWeight.w600)),
+                const SizedBox(height: 2),
+                FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                    value,
+                    style: TextStyle(color: valColor, fontWeight: FontWeight.w900, fontSize: 13.5, fontFamily: 'monospace'),
+                  ),
+                ),
+                if (subtitle != null && subtitle.isNotEmpty)
+                  Text(subtitle, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: subColor, fontSize: 10)),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildSectionTitle(bool isDark, String title, {String? trailing, VoidCallback? onTrailingTap}) {
+    return Row(
+      children: [
+        Container(
+          height: 30,
+          width: 5,
+          decoration: BoxDecoration(color: _HomeColors.blue, borderRadius: BorderRadius.circular(10)),
+        ),
+        const SizedBox(width: 12),
+        Expanded(
+          child: Text(
+            title,
+            style: TextStyle(fontSize: 21, fontWeight: FontWeight.w900, color: isDark ? Colors.white : _HomeColors.navy),
+          ),
+        ),
+        if (trailing != null)
+          InkWell(
+            onTap: onTrailingTap,
+            borderRadius: BorderRadius.circular(12),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+              child: Row(
+                children: [
+                  Text(trailing, style: const TextStyle(color: _HomeColors.blue, fontSize: 14, fontWeight: FontWeight.bold)),
+                  const SizedBox(width: 4),
+                  const Icon(Icons.arrow_forward_rounded, color: _HomeColors.blue, size: 18),
+                ],
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+
+  Widget _buildQuickTools(bool isDark) {
+    final tools = [
+      (name: 'Net Info', icon: Icons.language_rounded, route: '/tools/network-info'),
+      (name: 'Wi-Fi', icon: Icons.wifi_rounded, route: '/tools/wifi'),
+      (name: 'Ping', icon: Icons.multiline_chart_rounded, route: '/tools/ping'),
+      (name: 'Latency', icon: Icons.monitor_heart_outlined, route: '/tools/service-latency'),
+      (name: 'LAN Scan', icon: Icons.hub_rounded, route: '/tools/lan'),
+      (name: 'Speed Test', icon: Icons.speed_rounded, route: '/tools/speed-test'),
+    ];
+
+    return GridView.builder(
+      shrinkWrap: true,
+      physics: const NeverScrollableScrollPhysics(),
+      itemCount: tools.length,
+      gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+        crossAxisCount: 3,
+        crossAxisSpacing: 11,
+        mainAxisSpacing: 13,
+        childAspectRatio: 1.16,
+      ),
+      itemBuilder: (context, index) {
+        final item = tools[index];
+        return _AnimatedToolCard(
+          name: item.name,
+          icon: item.icon,
+          isDark: isDark,
+          onTap: () => context.go(item.route),
+        );
+      },
+    );
+  }
+
+  Widget _buildDiagnostics(bool isDark, List<HistoryEntry> recent) {
+    final bodyBg = isDark ? const Color(0xFF161B22) : Colors.white;
+    final colors = [const Color(0xFF8C49F5), const Color(0xFF16BF68), const Color(0xFFFF9E19)];
+    final icons = [Icons.lan_rounded, Icons.speed_rounded, Icons.access_time_filled_rounded];
+
+    return Container(
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(29),
+        boxShadow: [
+          BoxShadow(color: _HomeColors.blue.withValues(alpha: 0.18), blurRadius: 22, offset: const Offset(0, 9)),
+        ],
+      ),
       child: Column(
         children: [
           Container(
-            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-            decoration: BoxDecoration(
-              color: scheme.surfaceContainerHighest.withValues(alpha: 0.6),
-              borderRadius: BorderRadius.circular(8),
+            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 18),
+            decoration: const BoxDecoration(
+              borderRadius: BorderRadius.vertical(top: Radius.circular(29)),
+              gradient: LinearGradient(colors: [Color(0xFF082B70), Color(0xFF0878F9)]),
             ),
-            child: Text(
-              ms != null ? '${ms!.toStringAsFixed(0)} ms' : '—',
-              style: const TextStyle(fontFamily: 'monospace', fontSize: 10, fontWeight: FontWeight.w700),
+            child: Row(
+              children: [
+                const Icon(Icons.signal_cellular_alt_rounded, color: Colors.white, size: 28),
+                const SizedBox(width: 12),
+                const Expanded(
+                  child: Text(
+                    'Latest Diagnostics',
+                    style: TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.w900),
+                  ),
+                ),
+                const Icon(Icons.monitor_heart_outlined, color: Color(0xFF42CFFF), size: 26),
+                const SizedBox(width: 8),
+                InkWell(
+                  onTap: () => context.go('/history'),
+                  child: const Text('See All →', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
+                ),
+              ],
             ),
           ),
-          const SizedBox(height: 4),
-          Container(height: 2, color: scheme.primary.withValues(alpha: 0.35)),
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.fromLTRB(18, 14, 18, 14),
+            decoration: BoxDecoration(
+              color: bodyBg,
+              borderRadius: const BorderRadius.vertical(bottom: Radius.circular(29)),
+            ),
+            child: recent.isEmpty
+                ? const Padding(
+                    padding: EdgeInsets.symmetric(vertical: 12),
+                    child: Text('No diagnostics run yet. Tap any Quick Tool above to start.'),
+                  )
+                : Column(
+                    children: List.generate(recent.length, (i) {
+                      final r = recent[i];
+                      return _diagnosticRow(
+                        isDark,
+                        icons[i % icons.length],
+                        r.toolType,
+                        '(${r.target})',
+                        r.summary,
+                        colors[i % colors.length],
+                        last: i == recent.length - 1,
+                      );
+                    }),
+                  ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _diagnosticRow(
+    bool isDark,
+    IconData icon,
+    String title,
+    String subtitle,
+    String result,
+    Color color, {
+    bool last = false,
+  }) {
+    final textColor = isDark ? Colors.white : _HomeColors.text;
+    final subColor = isDark ? const Color(0xFF94A3B8) : _HomeColors.muted;
+    final valColor = isDark ? const Color(0xFFE2E8F0) : _HomeColors.navy;
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 8),
+      child: Column(
+        children: [
+          Row(
+            children: [
+              Container(
+                height: 42,
+                width: 42,
+                decoration: BoxDecoration(color: color.withValues(alpha: 0.12), shape: BoxShape.circle),
+                child: Icon(icon, color: color, size: 22),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(title, style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: textColor)),
+                    if (subtitle.isNotEmpty) Text(subtitle, style: TextStyle(color: subColor, fontSize: 12)),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 6),
+              Flexible(
+                child: Text(
+                  result,
+                  textAlign: TextAlign.end,
+                  style: TextStyle(color: valColor, fontSize: 12, fontWeight: FontWeight.w800),
+                ),
+              ),
+            ],
+          ),
+          if (!last)
+            Padding(
+              padding: const EdgeInsets.only(left: 54, top: 10),
+              child: Divider(color: isDark ? const Color(0xFF28303D) : const Color(0xFFE7EDFA), height: 1),
+            ),
         ],
       ),
     );
   }
 }
 
-class _MiniMetric extends StatelessWidget {
-  const _MiniMetric({required this.label, required this.value});
-  final String label;
-  final String value;
+class _AnimatedToolCard extends StatefulWidget {
+  const _AnimatedToolCard({
+    required this.name,
+    required this.icon,
+    required this.isDark,
+    required this.onTap,
+  });
 
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    return Expanded(
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-        decoration: BoxDecoration(
-          color: scheme.surfaceContainerHighest.withValues(alpha: 0.4),
-          borderRadius: BorderRadius.circular(16),
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(label, style: TextStyle(fontSize: 10, color: scheme.onSurfaceVariant)),
-            const SizedBox(height: 2),
-            Text(
-              value,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: const TextStyle(fontFamily: 'monospace', fontSize: 12, fontWeight: FontWeight.w700),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _RatePill extends StatelessWidget {
-  const _RatePill({required this.label, required this.value, required this.color});
-  final String label;
-  final String value;
-  final Color color;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-      decoration: BoxDecoration(
-        color: color.withValues(alpha: 0.14),
-        borderRadius: BorderRadius.circular(8),
-      ),
-      child: Text(
-        '$label $value',
-        style: TextStyle(fontFamily: 'monospace', fontSize: 11, fontWeight: FontWeight.w700, color: color),
-      ),
-    );
-  }
-}
-
-class _QuickTile extends StatelessWidget {
-  const _QuickTile({required this.icon, required this.label, required this.onTap});
+  final String name;
   final IconData icon;
-  final String label;
+  final bool isDark;
   final VoidCallback onTap;
 
   @override
+  State<_AnimatedToolCard> createState() => _AnimatedToolCardState();
+}
+
+class _AnimatedToolCardState extends State<_AnimatedToolCard> {
+  bool _pressed = false;
+
+  @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    return Card(
-      child: InkWell(
-        borderRadius: BorderRadius.circular(22),
-        onTap: onTap,
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            CircleAvatar(
-              radius: 18,
-              backgroundColor: scheme.primary.withValues(alpha: 0.12),
-              child: Icon(icon, size: 20, color: scheme.primary),
+    final colors = widget.isDark
+        ? [const Color(0xFF1B2332), const Color(0xFF141A24)]
+        : [Colors.white, const Color(0xFFE6F0FF).withValues(alpha: 0.95)];
+
+    return GestureDetector(
+      onTapDown: (_) => setState(() => _pressed = true),
+      onTapCancel: () => setState(() => _pressed = false),
+      onTapUp: (_) {
+        setState(() => _pressed = false);
+        widget.onTap();
+      },
+      child: AnimatedScale(
+        scale: _pressed ? 0.94 : 1,
+        duration: const Duration(milliseconds: 150),
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 250),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(22),
+            gradient: LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: colors),
+            border: Border.all(
+              color: widget.isDark ? const Color(0xFF28303D) : Colors.white,
+              width: 2,
             ),
-            const SizedBox(height: 6),
-            Text(label, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
-          ],
+            boxShadow: [
+              BoxShadow(
+                color: _HomeColors.blue.withValues(alpha: widget.isDark ? 0.08 : 0.13),
+                blurRadius: 12,
+                offset: const Offset(0, 5),
+              ),
+            ],
+          ),
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(widget.icon, color: _HomeColors.blue, size: 30),
+              const SizedBox(height: 8),
+              FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Text(
+                  widget.name,
+                  style: TextStyle(
+                    color: widget.isDark ? Colors.white : _HomeColors.navy,
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );
   }
+}
+
+class BackgroundWavePainter extends CustomPainter {
+  BackgroundWavePainter(this.animation, {required this.isDark});
+
+  final double animation;
+  final bool isDark;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final paint = Paint()
+      ..style = PaintingStyle.fill
+      ..isAntiAlias = true;
+
+    paint.shader = LinearGradient(
+      begin: Alignment.topLeft,
+      end: Alignment.bottomRight,
+      colors: isDark
+          ? const [Color(0xFF0E1117), Color(0xFF111827), Color(0xFF0E1117)]
+          : const [Color(0xFFF8FAFF), Color(0xFFEAF2FF), Color(0xFFF5F8FF)],
+    ).createShader(Rect.fromLTWH(0, 0, size.width, size.height));
+
+    canvas.drawRect(Offset.zero & size, paint);
+    paint.shader = null;
+
+    final offset = math.sin(animation * math.pi * 2) * 30;
+    final path1 = Path()
+      ..moveTo(0, size.height * 0.76 + offset)
+      ..cubicTo(
+        size.width * 0.3,
+        size.height * 0.68 + offset,
+        size.width * 0.65,
+        size.height * 0.84 - offset,
+        size.width,
+        size.height * 0.73 + offset,
+      )
+      ..lineTo(size.width, size.height)
+      ..lineTo(0, size.height)
+      ..close();
+
+    paint.color = (isDark ? const Color(0xFF0F62FE) : const Color(0xFFB9D7FF)).withValues(alpha: isDark ? 0.08 : 0.22);
+    canvas.drawPath(path1, paint);
+
+    final path2 = Path()
+      ..moveTo(0, size.height * 0.84 - offset)
+      ..cubicTo(
+        size.width * 0.35,
+        size.height * 0.75 - offset,
+        size.width * 0.7,
+        size.height * 0.94 + offset,
+        size.width,
+        size.height * 0.81 - offset,
+      )
+      ..lineTo(size.width, size.height)
+      ..lineTo(0, size.height)
+      ..close();
+
+    paint.color = (isDark ? const Color(0xFF009D9A) : const Color(0xFF80B9FF)).withValues(alpha: isDark ? 0.07 : 0.18);
+    canvas.drawPath(path2, paint);
+  }
+
+  @override
+  bool shouldRepaint(covariant BackgroundWavePainter oldDelegate) =>
+      oldDelegate.animation != animation || oldDelegate.isDark != isDark;
 }
