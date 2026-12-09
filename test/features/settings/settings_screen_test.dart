@@ -12,7 +12,8 @@ void main() {
         child: MaterialApp(home: SettingsScreen()),
       ),
     );
-    await tester.pumpAndSettle();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 200));
 
     expect(find.text('Appearance'), findsOneWidget);
     expect(find.text('Diagnostic Defaults'), findsOneWidget);
