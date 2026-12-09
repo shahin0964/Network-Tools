@@ -56,7 +56,7 @@ class _MonitorScreenState extends ConsumerState<MonitorScreen> {
 
   Future<void> _loadAppIcons() async {
     try {
-      final apps = await ref.read(vpnMonitorRepositoryProvider).getInstalledApps();
+      final apps = await ref.read(installedAppsProvider.future);
       if (!mounted) return;
       setState(() {
         _appIcons = {for (final a in apps) a.packageName: a};
@@ -287,7 +287,7 @@ class _MonitorScreenState extends ConsumerState<MonitorScreen> {
           title: 'Live App Speed Monitor',
           trailing: vpnState.isRunning
               ? TextButton.icon(
-                  onPressed: controller.stopMonitoring,
+                  onPressed: controller.stopMonitor,
                   icon: const Icon(Icons.stop_circle_outlined, size: 16),
                   label: const Text('Stop'),
                 )
