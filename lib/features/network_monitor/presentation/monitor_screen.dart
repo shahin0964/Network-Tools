@@ -25,7 +25,9 @@ class _MonitorScreenState extends ConsumerState<MonitorScreen> {
   StreamSubscription<Map<String, dynamic>>? _sub;
   Map<String, dynamic>? _latest;
   String? _lastNetworkType;
-  final List<({DateTime time, String event, String type})> _events = [];
+  Map<String, InstalledAppInfo> _appIcons = const {};
+  final Map<String, ({int rx, int tx, int tsMs})> _prevAppCounters = {};
+  final Map<String, ({int rxPerSec, int txPerSec})> _liveAppSpeeds = {};
 
   // Game & All Apps filters
   InstalledAppInfo? _selectedGame;
@@ -36,6 +38,7 @@ class _MonitorScreenState extends ConsumerState<MonitorScreen> {
   @override
   void initState() {
     super.initState();
+    _loadAppIcons();
     _sub = ref.read(nativeChannelProvider).monitorStream().listen((data) {
       if (!mounted) return;
       final eventType = (data['eventType'] as String?) ?? 'TICK';
@@ -44,13 +47,21 @@ class _MonitorScreenState extends ConsumerState<MonitorScreen> {
 
       final isTransition = eventType != 'STATS_TICK' || (_lastNetworkType != null && _lastNetworkType != netType);
       if (isTransition) {
-        _events.insert(0, (time: ts, event: eventType, type: netType));
-        if (_events.length > 40) _events.removeLast();
         _persistTransition(eventType, netType, ts.millisecondsSinceEpoch);
       }
       _lastNetworkType = netType;
       setState(() => _latest = data);
     });
+  }
+
+  Future<void> _loadAppIcons() async {
+    try {
+      final apps = await ref.read(vpnMonitorRepositoryProvider).getInstalledApps();
+      if (!mounted) return;
+      setState(() {
+        _appIcons = {for (final a in apps) a.packageName: a};
+      });
+    } catch (_) {}
   }
 
   Future<void> _persistTransition(String eventType, String networkType, int tsMs) async {
@@ -80,9 +91,51 @@ class _MonitorScreenState extends ConsumerState<MonitorScreen> {
     return '${(bytes / (1024 * 1024 * 1024)).toStringAsFixed(2)} GB';
   }
 
+  String _formatSpeed(Object? raw) {
+    final bps = (raw is num) ? raw.toInt() : 0;
+    if (bps < 1024) return '$bps B/s';
+    if (bps < 1024 * 1024) return '${(bps / 1024).toStringAsFixed(1)} KB/s';
+    return '${(bps / (1024 * 1024)).toStringAsFixed(2)} MB/s';
+  }
+
+  void _updateAppSpeeds(List<VpnFlowRecord> flows) {
+    final nowMs = DateTime.now().millisecondsSinceEpoch;
+    final totals = <String, ({int rx, int tx})>{};
+    for (final f in flows) {
+      final prev = totals[f.packageName];
+      totals[f.packageName] = (
+        rx: (prev?.rx ?? 0) + f.bytesRx,
+        tx: (prev?.tx ?? 0) + f.bytesTx,
+      );
+    }
+    for (final entry in totals.entries) {
+      final pkg = entry.key;
+      final cur = entry.value;
+      final old = _prevAppCounters[pkg];
+      if (old != null) {
+        final dtMs = (nowMs - old.tsMs).clamp(1, 60000);
+        if (dtMs >= 500) {
+          final dRx = (cur.rx - old.rx).clamp(0, 1 << 50);
+          final dTx = (cur.tx - old.tx).clamp(0, 1 << 50);
+          _liveAppSpeeds[pkg] = (
+            rxPerSec: (dRx * 1000) ~/ dtMs,
+            txPerSec: (dTx * 1000) ~/ dtMs,
+          );
+          _prevAppCounters[pkg] = (rx: cur.rx, tx: cur.tx, tsMs: nowMs);
+        }
+      } else {
+        _prevAppCounters[pkg] = (rx: cur.rx, tx: cur.tx, tsMs: nowMs);
+        _liveAppSpeeds[pkg] = (rxPerSec: 0, txPerSec: 0);
+      }
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final vpnState = ref.watch(vpnMonitorControllerProvider);
+    if (vpnState.isRunning) {
+      _updateAppSpeeds(vpnState.flows);
+    }
 
     return Scaffold(
       extendBody: true,
@@ -129,7 +182,7 @@ class _MonitorScreenState extends ConsumerState<MonitorScreen> {
                     'game' => _buildGameMonitor(vpnState),
                     'all_apps' => _buildAllAppsMonitor(vpnState),
                     'sessions' => _buildSessionsTab(),
-                    _ => _buildOverviewTab(),
+                    _ => _buildOverviewTab(vpnState),
                   },
                 ),
               ),
@@ -140,10 +193,31 @@ class _MonitorScreenState extends ConsumerState<MonitorScreen> {
     );
   }
 
-  Widget _buildOverviewTab() {
+  Widget _buildOverviewTab(VpnMonitorState vpnState) {
     final l = _latest;
     final connected = l?['isConnected'] as bool? ?? false;
     final netType = (l?['networkType'] as String?) ?? 'Listening...';
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final controller = ref.read(vpnMonitorControllerProvider.notifier);
+
+    // Aggregate per-app traffic from active VPN flows
+    final byPkg = <String, ({String label, int rx, int tx, int flows})>{};
+    for (final f in vpnState.flows) {
+      final cur = byPkg[f.packageName];
+      byPkg[f.packageName] = (
+        label: f.appLabel,
+        rx: (cur?.rx ?? 0) + f.bytesRx,
+        tx: (cur?.tx ?? 0) + f.bytesTx,
+        flows: (cur?.flows ?? 0) + 1,
+      );
+    }
+    final appRows = byPkg.entries.toList()
+      ..sort((a, b) {
+        final sa = (_liveAppSpeeds[a.key]?.rxPerSec ?? 0) + (_liveAppSpeeds[a.key]?.txPerSec ?? 0);
+        final sb = (_liveAppSpeeds[b.key]?.rxPerSec ?? 0) + (_liveAppSpeeds[b.key]?.txPerSec ?? 0);
+        if (sb != sa) return sb.compareTo(sa);
+        return (b.value.rx + b.value.tx).compareTo(a.value.rx + a.value.tx);
+      });
 
     return ListView(
       padding: const EdgeInsets.all(16),
@@ -155,26 +229,137 @@ class _MonitorScreenState extends ConsumerState<MonitorScreen> {
             tone: connected ? BadgeTone.success : BadgeTone.error,
           ),
           children: [
+            Row(
+              children: [
+                Expanded(
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                    decoration: BoxDecoration(
+                      color: AppBrandColors.blue.withValues(alpha: 0.10),
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(color: AppBrandColors.blue.withValues(alpha: 0.35)),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text('↓ Live Download', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: AppBrandColors.blue)),
+                        const SizedBox(height: 2),
+                        Text(
+                          _formatSpeed(l?['rxBytesPerSec']),
+                          style: const TextStyle(fontFamily: 'monospace', fontSize: 15, fontWeight: FontWeight.w900, color: AppBrandColors.blue),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFF009D9A).withValues(alpha: 0.10),
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(color: const Color(0xFF009D9A).withValues(alpha: 0.35)),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text('↑ Live Upload', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: Color(0xFF009D9A))),
+                        const SizedBox(height: 2),
+                        Text(
+                          _formatSpeed(l?['txBytesPerSec']),
+                          style: const TextStyle(fontFamily: 'monospace', fontSize: 15, fontWeight: FontWeight.w900, color: Color(0xFF009D9A)),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
             KeyValueRow(label: 'Validated Internet', value: (l?['isValidated'] == true) ? 'Yes' : 'No'),
             KeyValueRow(label: 'Total Device RX', value: _formatBytes(l?['totalRxBytes']), monospace: true),
             KeyValueRow(label: 'Total Device TX', value: _formatBytes(l?['totalTxBytes']), monospace: true),
-            KeyValueRow(label: 'Mobile RX', value: _formatBytes(l?['mobileRxBytes']), monospace: true),
-            KeyValueRow(label: 'Mobile TX', value: _formatBytes(l?['mobileTxBytes']), monospace: true),
           ],
         ),
         const SizedBox(height: 12),
         InfoCard(
-          title: 'Connection Event Log',
+          title: 'Live App Speed Monitor',
+          trailing: vpnState.isRunning
+              ? TextButton.icon(
+                  onPressed: controller.stopMonitoring,
+                  icon: const Icon(Icons.stop_circle_outlined, size: 16),
+                  label: const Text('Stop'),
+                )
+              : FilledButton.icon(
+                  style: FilledButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                    visualDensity: VisualDensity.compact,
+                  ),
+                  onPressed: controller.startAllAppsMonitor,
+                  icon: const Icon(Icons.play_arrow_rounded, size: 16),
+                  label: const Text('Start Live'),
+                ),
           children: [
-            if (_events.isEmpty)
-              const Text('Waiting for network transitions...')
+            if (!vpnState.isRunning)
+              Text(
+                'Tap "Start Live" to monitor real-time per-app download & upload speed with app icons (uses Android local VpnService, no root).',
+                style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                      color: isDark ? const Color(0xFF94A3B8) : AppBrandColors.muted,
+                    ),
+              )
+            else if (appRows.isEmpty)
+              const Text('Monitoring active — waiting for app network traffic...')
             else
-              for (final e in _events)
-                ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  dense: true,
-                  title: Text('${e.event} → ${e.type}', style: const TextStyle(fontWeight: FontWeight.w600)),
-                  trailing: Text(DateFormat('HH:mm:ss').format(e.time), style: const TextStyle(fontFamily: 'monospace')),
+              for (final entry in appRows)
+                Builder(
+                  builder: (_) {
+                    final pkg = entry.key;
+                    final info = _appIcons[pkg];
+                    final sp = _liveAppSpeeds[pkg];
+                    return ListTile(
+                      contentPadding: EdgeInsets.zero,
+                      dense: true,
+                      leading: info?.iconBytes != null
+                          ? ClipRRect(
+                              borderRadius: BorderRadius.circular(10),
+                              child: Image.memory(info!.iconBytes!, width: 34, height: 34, fit: BoxFit.cover),
+                            )
+                          : Container(
+                              width: 34,
+                              height: 34,
+                              decoration: BoxDecoration(
+                                color: AppBrandColors.blue.withValues(alpha: 0.12),
+                                borderRadius: BorderRadius.circular(10),
+                              ),
+                              child: const Icon(Icons.android_rounded, color: AppBrandColors.blue, size: 20),
+                            ),
+                      title: Text(
+                        entry.value.label,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13),
+                      ),
+                      subtitle: Text(
+                        'Total: ↓ ${_formatBytes(entry.value.rx)} • ↑ ${_formatBytes(entry.value.tx)}',
+                        style: const TextStyle(fontSize: 11),
+                      ),
+                      trailing: Column(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        crossAxisAlignment: CrossAxisAlignment.end,
+                        children: [
+                          Text(
+                            '↓ ${_formatSpeed(sp?.rxPerSec ?? 0)}',
+                            style: const TextStyle(fontFamily: 'monospace', fontSize: 11.5, fontWeight: FontWeight.w800, color: AppBrandColors.blue),
+                          ),
+                          Text(
+                            '↑ ${_formatSpeed(sp?.txPerSec ?? 0)}',
+                            style: const TextStyle(fontFamily: 'monospace', fontSize: 11, fontWeight: FontWeight.w700, color: Color(0xFF009D9A)),
+                          ),
+                        ],
+                      ),
+                    );
+                  },
                 ),
           ],
         ),

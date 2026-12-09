@@ -4,6 +4,7 @@ import '../../../core/storage/database_helper.dart';
 import '../../../core/widgets/info_card.dart';
 import '../../../shared/widgets/network_wave_scaffold.dart';
 import '../data/settings_repository.dart';
+import 'log_server_screen.dart';
 
 class SettingsScreen extends ConsumerWidget {
   const SettingsScreen({super.key});
@@ -80,6 +81,24 @@ class SettingsScreen extends ConsumerWidget {
                               if (v != null) notifier.setDefaultPingCount(v);
                             },
                           ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 12),
+                    InfoCard(
+                      title: 'Logs & Diagnostics',
+                      children: [
+                        ListTile(
+                          contentPadding: EdgeInsets.zero,
+                          leading: const Icon(Icons.terminal_rounded, color: AppBrandColors.blue),
+                          title: const Text('Log Server', style: TextStyle(fontWeight: FontWeight.w700)),
+                          subtitle: const Text('View, copy & export all connection, tool & VPN logs'),
+                          trailing: const Icon(Icons.chevron_right_rounded),
+                          onTap: () {
+                            Navigator.of(context, rootNavigator: true).push(
+                              MaterialPageRoute<void>(builder: (_) => const LogServerScreen()),
+                            );
+                          },
                         ),
                       ],
                     ),

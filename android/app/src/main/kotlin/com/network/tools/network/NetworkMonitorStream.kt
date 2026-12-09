@@ -21,6 +21,9 @@ class NetworkMonitorStream(private val context: Context) : EventChannel.StreamHa
     private var callback: ConnectivityManager.NetworkCallback? = null
     private var timer: Timer? = null
     private val mainHandler = Handler(Looper.getMainLooper())
+    private var lastTotalRx: Long? = null
+    private var lastTotalTx: Long? = null
+    private var lastSampleMs: Long? = null
 
     override fun onListen(arguments: Any?, events: EventChannel.EventSink?) {
         eventSink = events
@@ -50,7 +53,7 @@ class NetworkMonitorStream(private val context: Context) : EventChannel.StreamHa
                     }
                 },
                 0L,
-                2000L,
+                1000L,
             )
         }
     }
@@ -84,17 +87,40 @@ class NetworkMonitorStream(private val context: Context) : EventChannel.StreamHa
         val totalTx = TrafficStats.getTotalTxBytes()
         val mobileRx = TrafficStats.getMobileRxBytes()
         val mobileTx = TrafficStats.getMobileTxBytes()
+        val nowMs = System.currentTimeMillis()
+
+        var rxPerSec = 0L
+        var txPerSec = 0L
+        val validTotalRx = totalRx != TrafficStats.UNSUPPORTED.toLong()
+        val validTotalTx = totalTx != TrafficStats.UNSUPPORTED.toLong()
+        val prevRx = lastTotalRx
+        val prevTx = lastTotalTx
+        val prevMs = lastSampleMs
+        if (validTotalRx && validTotalTx && prevRx != null && prevTx != null && prevMs != null) {
+            val dtMs = (nowMs - prevMs).coerceAtLeast(1L)
+            val dRx = (totalRx - prevRx).coerceAtLeast(0L)
+            val dTx = (totalTx - prevTx).coerceAtLeast(0L)
+            rxPerSec = (dRx * 1000L) / dtMs
+            txPerSec = (dTx * 1000L) / dtMs
+        }
+        if (validTotalRx && validTotalTx) {
+            lastTotalRx = totalRx
+            lastTotalTx = totalTx
+            lastSampleMs = nowMs
+        }
 
         val payload = mapOf(
             "eventType" to eventType,
             "networkType" to transport,
             "isConnected" to (active != null),
             "isValidated" to (caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) ?: false),
-            "totalRxBytes" to if (totalRx == TrafficStats.UNSUPPORTED.toLong()) null else totalRx,
-            "totalTxBytes" to if (totalTx == TrafficStats.UNSUPPORTED.toLong()) null else totalTx,
+            "totalRxBytes" to if (!validTotalRx) null else totalRx,
+            "totalTxBytes" to if (!validTotalTx) null else totalTx,
+            "rxBytesPerSec" to rxPerSec,
+            "txBytesPerSec" to txPerSec,
             "mobileRxBytes" to if (mobileRx == TrafficStats.UNSUPPORTED.toLong()) null else mobileRx,
             "mobileTxBytes" to if (mobileTx == TrafficStats.UNSUPPORTED.toLong()) null else mobileTx,
-            "timestampMs" to System.currentTimeMillis(),
+            "timestampMs" to nowMs,
         )
 
         mainHandler.post {
