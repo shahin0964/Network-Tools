@@ -19,6 +19,16 @@ class UpnpDevice {
   final String location;
 }
 
+class MdnsServiceRecord {
+  const MdnsServiceRecord({
+    required this.ip,
+    required this.serviceType,
+  });
+
+  final String ip;
+  final String serviceType;
+}
+
 class SavedLanNetwork {
   const SavedLanNetwork({
     required this.cidr,
@@ -129,6 +139,57 @@ class LanRepository {
             }
           }
           found[ip] = UpnpDevice(ip: ip, server: server, location: location);
+        }
+      });
+
+      await completer.future;
+      timer.cancel();
+      await sub.cancel();
+    } catch (_) {
+    } finally {
+      socket?.close();
+    }
+    return found.values.toList();
+  }
+
+  /// Discovers mDNS / Bonjour services on the local subnet via UDP multicast 224.0.0.251:5353.
+  Future<List<MdnsServiceRecord>> discoverMdnsServices({Duration timeout = const Duration(seconds: 2)}) async {
+    final found = <String, MdnsServiceRecord>{};
+    RawDatagramSocket? socket;
+    try {
+      socket = await RawDatagramSocket.bind(InternetAddress.anyIPv4, 0);
+      socket.broadcastEnabled = true;
+
+      // Standard DNS-SD PTR query for _services._dns-sd._udp.local
+      final query = <int>[
+        0x00, 0x00, // Transaction ID
+        0x00, 0x00, // Flags: standard query
+        0x00, 0x01, // Questions: 1
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        9, 95, 115, 101, 114, 118, 105, 99, 101, 115, // _services
+        7, 95, 100, 110, 115, 45, 115, 100, // _dns-sd
+        4, 95, 117, 100, 112, // _udp
+        5, 108, 111, 99, 97, 108, // local
+        0x00,
+        0x00, 0x0C, // Type PTR
+        0x00, 0x01, // Class IN
+      ];
+      socket.send(query, InternetAddress('224.0.0.251'), 5353);
+
+      final completer = Completer<void>();
+      final timer = Timer(timeout, () {
+        if (!completer.isCompleted) completer.complete();
+      });
+
+      final sub = socket.listen((event) {
+        if (event == RawSocketEvent.read) {
+          final dg = socket?.receive();
+          if (dg == null) return;
+          final ip = dg.address.address;
+          final ascii = utf8.decode(dg.data, allowMalformed: true);
+          final match = RegExp(r'_[a-zA-Z0-9-]+\._(?:tcp|udp)').firstMatch(ascii);
+          final svc = match?.group(0) ?? 'mDNS Responder';
+          found['$ip|$svc'] = MdnsServiceRecord(ip: ip, serviceType: svc);
         }
       });
 

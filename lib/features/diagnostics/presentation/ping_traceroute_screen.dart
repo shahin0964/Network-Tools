@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/network/host_validator.dart';
 import '../../../core/widgets/info_card.dart';
@@ -8,14 +9,17 @@ import '../../settings/data/settings_repository.dart';
 import '../data/diagnostics_repository.dart';
 
 class PingTracerouteScreen extends ConsumerStatefulWidget {
-  const PingTracerouteScreen({super.key});
+  const PingTracerouteScreen({super.key, this.initialHost});
+  final String? initialHost;
 
   @override
   ConsumerState<PingTracerouteScreen> createState() => _PingTracerouteScreenState();
 }
 
 class _PingTracerouteScreenState extends ConsumerState<PingTracerouteScreen> {
-  final _hostCtrl = TextEditingController(text: '1.1.1.1');
+  late final TextEditingController _hostCtrl = TextEditingController(
+    text: (widget.initialHost != null && widget.initialHost!.isNotEmpty) ? widget.initialHost! : '1.1.1.1',
+  );
   final _portCtrl = TextEditingController(text: '443');
   String _mode = 'ping'; // ping | tcp | traceroute
   bool _running = false;
@@ -30,6 +34,7 @@ class _PingTracerouteScreenState extends ConsumerState<PingTracerouteScreen> {
   int _intervalMs = 500;
   int? _timeoutMsOverride;
   int _maxHops = 20;
+  bool _spikeAlert = false;
 
   @override
   void dispose() {
@@ -45,6 +50,7 @@ class _PingTracerouteScreenState extends ConsumerState<PingTracerouteScreen> {
     int selectedInterval = _intervalMs;
     int selectedTimeout = _timeoutMsOverride ?? globalSettings.defaultTimeoutMs;
     int selectedHops = _maxHops;
+    bool selectedSpikeAlert = _spikeAlert;
 
     await showModalBottomSheet<void>(
       context: context,
@@ -133,6 +139,12 @@ class _PingTracerouteScreenState extends ConsumerState<PingTracerouteScreen> {
                   ),
                 ],
               ),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('Vibrate on Ping > 150ms / Loss'),
+                value: selectedSpikeAlert,
+                onChanged: (v) => setModalState(() => selectedSpikeAlert = v),
+              ),
               const SizedBox(height: 16),
               SizedBox(
                 width: double.infinity,
@@ -143,6 +155,7 @@ class _PingTracerouteScreenState extends ConsumerState<PingTracerouteScreen> {
                       _intervalMs = selectedInterval;
                       _timeoutMsOverride = selectedTimeout;
                       _maxHops = selectedHops;
+                      _spikeAlert = selectedSpikeAlert;
                     });
                     Navigator.of(ctx).pop();
                   },
@@ -196,7 +209,11 @@ class _PingTracerouteScreenState extends ConsumerState<PingTracerouteScreen> {
             if (sample.success && sample.rttMs != null) {
               rtts.add(sample.rttMs!);
               _lines.add('seq=$seq $flagPrefix${sample.ip} [${sample.method}] time=${sample.rttMs!.toStringAsFixed(2)} ms');
+              if (_spikeAlert && sample.rttMs! > 150.0) {
+                HapticFeedback.heavyImpact();
+              }
             } else {
+              if (_spikeAlert) HapticFeedback.heavyImpact();
               _lines.add('seq=$seq $flagPrefix${sample.ip} [${sample.method}] FAILED (${sample.error ?? "timeout"})');
             }
           });

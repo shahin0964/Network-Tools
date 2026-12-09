@@ -7,14 +7,17 @@ import '../../history/data/history_repository.dart';
 import '../data/port_scanner_repository.dart';
 
 class PortScannerScreen extends ConsumerStatefulWidget {
-  const PortScannerScreen({super.key});
+  const PortScannerScreen({super.key, this.initialHost});
+  final String? initialHost;
 
   @override
   ConsumerState<PortScannerScreen> createState() => _PortScannerScreenState();
 }
 
 class _PortScannerScreenState extends ConsumerState<PortScannerScreen> {
-  final _hostCtrl = TextEditingController(text: '192.168.1.1');
+  late final TextEditingController _hostCtrl = TextEditingController(
+    text: (widget.initialHost != null && widget.initialHost!.isNotEmpty) ? widget.initialHost! : '192.168.1.1',
+  );
   final _portsCtrl = TextEditingController(text: PortScannerRepository.presets['Common (Top 16)']!);
   int _timeoutMs = 800;
   bool _scanning = false;

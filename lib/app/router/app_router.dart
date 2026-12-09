@@ -43,14 +43,29 @@ final appRouterProvider = Provider<GoRouter>((ref) {
                   GoRoute(path: 'network-info', builder: (_, __) => const NetworkInfoScreen()),
                   GoRoute(path: 'wifi', builder: (_, __) => const WifiScreen()),
                   GoRoute(path: 'cellular', builder: (_, __) => const CellularScreen()),
-                  GoRoute(path: 'ping', builder: (_, __) => const PingTracerouteScreen()),
+                  GoRoute(
+                    path: 'ping',
+                    builder: (_, state) => PingTracerouteScreen(
+                      initialHost: state.uri.queryParameters['host'],
+                    ),
+                  ),
                   GoRoute(path: 'service-latency', builder: (_, __) => const ServiceLatencyScreen()),
                   GoRoute(path: 'geoping', builder: (_, __) => const GeoPingScreen()),
                   GoRoute(path: 'dns', builder: (_, __) => const DnsToolsScreen()),
                   GoRoute(path: 'whois', builder: (_, __) => const WhoisScreen()),
-                  GoRoute(path: 'http-tls', builder: (_, __) => const HttpTlsScreen()),
+                  GoRoute(
+                    path: 'http-tls',
+                    builder: (_, state) => HttpTlsScreen(
+                      initialUrl: state.uri.queryParameters['url'],
+                    ),
+                  ),
                   GoRoute(path: 'lan', builder: (_, __) => const LanScannerScreen()),
-                  GoRoute(path: 'ports', builder: (_, __) => const PortScannerScreen()),
+                  GoRoute(
+                    path: 'ports',
+                    builder: (_, state) => PortScannerScreen(
+                      initialHost: state.uri.queryParameters['host'],
+                    ),
+                  ),
                   GoRoute(path: 'speed-test', builder: (_, __) => const SpeedTestScreen()),
                   GoRoute(path: 'utilities', builder: (_, __) => const UtilitiesScreen()),
                 ],

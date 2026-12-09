@@ -332,4 +332,63 @@ class DiagnosticsRepository {
       await socket.close();
     }
   }
+
+  /// Queries a real SNTP server (UDP port 123) and returns round-trip delay & clock offset in ms.
+  Future<({String server, DateTime serverTime, double offsetMs, double delayMs})> checkNtpTimeSync({
+    String server = 'time.google.com',
+  }) async {
+    final addrs = await InternetAddress.lookup(server);
+    if (addrs.isEmpty) throw SocketException('Could not resolve $server');
+    final target = addrs.first;
+
+    final packet = List<int>.filled(48, 0);
+    packet[0] = 0x1B; // LI=0, VN=3, Mode=3 (Client)
+
+    final socket = await RawDatagramSocket.bind(InternetAddress.anyIPv4, 0);
+    try {
+      final t1 = DateTime.now().toUtc();
+      socket.send(packet, target, 123);
+
+      final completer = Completer<List<int>>();
+      final timer = Timer(const Duration(seconds: 4), () {
+        if (!completer.isCompleted) {
+          completer.completeError(TimeoutException('NTP request to $server timed out.'));
+        }
+      });
+
+      final sub = socket.listen((event) {
+        if (event == RawSocketEvent.read) {
+          final dg = socket.receive();
+          if (dg != null && dg.data.length >= 48 && !completer.isCompleted) {
+            completer.complete(dg.data);
+          }
+        }
+      });
+
+      final resp = await completer.future;
+      final t4 = DateTime.now().toUtc();
+      timer.cancel();
+      await sub.cancel();
+
+      // NTP Transmit Timestamp (bytes 40..47): seconds since 1900-01-01 + fraction
+      const ntpEpochOffsetSec = 2208988800;
+      final sec = (resp[40] << 24) | (resp[41] << 16) | (resp[42] << 8) | resp[43];
+      final frac = (resp[44] << 24) | (resp[45] << 16) | (resp[46] << 8) | resp[47];
+      final unixMs = ((sec - ntpEpochOffsetSec) * 1000.0) + ((frac / 4294967296.0) * 1000.0);
+      final serverTime = DateTime.fromMillisecondsSinceEpoch(unixMs.round(), isUtc: true);
+
+      final delayMs = t4.difference(t1).inMicroseconds / 1000.0;
+      final midpointMs = (t1.millisecondsSinceEpoch + t4.millisecondsSinceEpoch) / 2.0;
+      final offsetMs = unixMs - midpointMs;
+
+      return (
+        server: server,
+        serverTime: serverTime.toLocal(),
+        offsetMs: offsetMs,
+        delayMs: delayMs,
+      );
+    } finally {
+      socket.close();
+    }
+  }
 }

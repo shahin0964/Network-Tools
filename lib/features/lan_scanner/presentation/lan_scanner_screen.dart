@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
 import '../../../core/widgets/info_card.dart';
 import '../../../core/widgets/status_badge.dart';
@@ -24,6 +26,7 @@ class _LanScannerScreenState extends ConsumerState<LanScannerScreen> {
   int _total = 0;
   final List<LanHostResult> _found = [];
   List<UpnpDevice> _upnpDevices = [];
+  List<MdnsServiceRecord> _mdnsServices = [];
   List<SavedLanNetwork> _savedNetworks = [];
   String? _gateway;
   String? _activeSsid;
@@ -81,12 +84,14 @@ class _LanScannerScreenState extends ConsumerState<LanScannerScreen> {
       _total = 0;
       _found.clear();
       _upnpDevices = [];
+      _mdnsServices = [];
       _error = null;
     });
 
     try {
       final repo = ref.read(lanRepositoryProvider);
       final upnpFuture = repo.discoverUpnpDevices();
+      final mdnsFuture = repo.discoverMdnsServices();
       await for (final evt in repo.scanRange(
         cidr: _cidrCtrl.text.trim(),
         timeoutMs: 350,
@@ -100,7 +105,13 @@ class _LanScannerScreenState extends ConsumerState<LanScannerScreen> {
         });
       }
       final upnp = await upnpFuture;
-      if (mounted) setState(() => _upnpDevices = upnp);
+      final mdns = await mdnsFuture;
+      if (mounted) {
+        setState(() {
+          _upnpDevices = upnp;
+          _mdnsServices = mdns;
+        });
+      }
 
       await repo.saveScannedNetwork(
         cidr: _cidrCtrl.text.trim(),
@@ -201,6 +212,7 @@ class _LanScannerScreenState extends ConsumerState<LanScannerScreen> {
                     title: Text(host.ip, style: const TextStyle(fontFamily: 'monospace', fontWeight: FontWeight.w700)),
                     subtitle: Text('${host.hostname ?? "No rDNS"} • Open: ${host.openPorts.join(", ")}'),
                     trailing: Text('${host.rttMs} ms', style: const TextStyle(fontFamily: 'monospace')),
+                    onTap: () => _showHostActions(host),
                   ),
             ],
           ),
@@ -217,6 +229,22 @@ class _LanScannerScreenState extends ConsumerState<LanScannerScreen> {
                     dense: true,
                     title: Text(u.ip, style: const TextStyle(fontFamily: 'monospace', fontWeight: FontWeight.w700)),
                     subtitle: Text(u.server, maxLines: 2, overflow: TextOverflow.ellipsis),
+                  ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          InfoCard(
+            title: 'mDNS / Bonjour Services (${_mdnsServices.length})',
+            children: [
+              if (_mdnsServices.isEmpty)
+                const Text('Run LAN scan to discover mDNS / Bonjour services.')
+              else
+                for (final m in _mdnsServices)
+                  ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    dense: true,
+                    title: Text(m.ip, style: const TextStyle(fontFamily: 'monospace', fontWeight: FontWeight.w700)),
+                    subtitle: Text(m.serviceType, style: const TextStyle(fontFamily: 'monospace', fontSize: 12)),
                   ),
             ],
           ),
@@ -256,6 +284,60 @@ class _LanScannerScreenState extends ConsumerState<LanScannerScreen> {
             ],
           ),
         ],
+      ),
+    );
+  }
+
+  void _showHostActions(LanHostResult host) {
+    showModalBottomSheet<void>(
+      context: context,
+      builder: (ctx) => Padding(
+        padding: const EdgeInsets.fromLTRB(16, 16, 16, 24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              host.ip,
+              style: Theme.of(ctx).textTheme.titleMedium?.copyWith(fontFamily: 'monospace', fontWeight: FontWeight.w700),
+            ),
+            if (host.hostname != null) Text(host.hostname!),
+            const SizedBox(height: 12),
+            ListTile(
+              leading: const Icon(Icons.network_ping_rounded),
+              title: const Text('Ping Host'),
+              onTap: () {
+                Navigator.of(ctx).pop();
+                context.go('/tools/ping?host=${Uri.encodeComponent(host.ip)}');
+              },
+            ),
+            ListTile(
+              leading: const Icon(Icons.radar_rounded),
+              title: const Text('Scan TCP Ports'),
+              onTap: () {
+                Navigator.of(ctx).pop();
+                context.go('/tools/ports?host=${Uri.encodeComponent(host.ip)}');
+              },
+            ),
+            ListTile(
+              leading: const Icon(Icons.security_rounded),
+              title: const Text('Inspect HTTP / TLS'),
+              onTap: () {
+                Navigator.of(ctx).pop();
+                context.go('/tools/http-tls?url=${Uri.encodeComponent("http://${host.ip}")}');
+              },
+            ),
+            ListTile(
+              leading: const Icon(Icons.copy_rounded),
+              title: const Text('Copy IP Address'),
+              onTap: () {
+                Clipboard.setData(ClipboardData(text: host.ip));
+                Navigator.of(ctx).pop();
+                ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Copied ${host.ip}')));
+              },
+            ),
+          ],
+        ),
       ),
     );
   }

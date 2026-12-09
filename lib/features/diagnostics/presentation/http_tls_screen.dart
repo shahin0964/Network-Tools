@@ -8,14 +8,17 @@ import '../../history/data/history_repository.dart';
 import '../data/diagnostics_repository.dart';
 
 class HttpTlsScreen extends ConsumerStatefulWidget {
-  const HttpTlsScreen({super.key});
+  const HttpTlsScreen({super.key, this.initialUrl});
+  final String? initialUrl;
 
   @override
   ConsumerState<HttpTlsScreen> createState() => _HttpTlsScreenState();
 }
 
 class _HttpTlsScreenState extends ConsumerState<HttpTlsScreen> {
-  final _urlCtrl = TextEditingController(text: 'https://example.com');
+  late final TextEditingController _urlCtrl = TextEditingController(
+    text: (widget.initialUrl != null && widget.initialUrl!.isNotEmpty) ? widget.initialUrl! : 'https://example.com',
+  );
   String _method = 'GET';
   bool _loading = false;
   HttpInspectResult? _httpRes;

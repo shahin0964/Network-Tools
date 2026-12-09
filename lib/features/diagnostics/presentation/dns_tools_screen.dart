@@ -20,6 +20,9 @@ class _DnsToolsScreenState extends ConsumerState<DnsToolsScreen> {
   bool _loading = false;
   List<DnsAnswer> _answers = [];
   String? _error;
+  bool _ntpLoading = false;
+  ({String server, DateTime serverTime, double offsetMs, double delayMs})? _ntpResult;
+  String? _ntpError;
 
   static const _types = ['A', 'AAAA', 'MX', 'TXT', 'NS', 'CNAME'];
 
@@ -77,6 +80,29 @@ class _DnsToolsScreenState extends ConsumerState<DnsToolsScreen> {
         _error = e.toString();
         _loading = false;
       });
+    }
+  }
+
+  Future<void> _checkNtp() async {
+    setState(() {
+      _ntpLoading = true;
+      _ntpError = null;
+    });
+    try {
+      final res = await ref.read(diagnosticsRepositoryProvider).checkNtpTimeSync();
+      if (mounted) {
+        setState(() {
+          _ntpResult = res;
+          _ntpLoading = false;
+        });
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _ntpError = e.toString();
+          _ntpLoading = false;
+        });
+      }
     }
   }
 
@@ -145,6 +171,25 @@ class _DnsToolsScreenState extends ConsumerState<DnsToolsScreen> {
               ),
               const SizedBox(height: 10),
             ],
+          const SizedBox(height: 16),
+          InfoCard(
+            title: 'NTP Time Sync Check (time.google.com)',
+            trailing: FilledButton(
+              onPressed: _ntpLoading ? null : _checkNtp,
+              child: Text(_ntpLoading ? 'Syncing...' : 'Check NTP'),
+            ),
+            children: [
+              if (_ntpError != null)
+                Text(_ntpError!, style: TextStyle(color: Theme.of(context).colorScheme.error))
+              else if (_ntpResult == null)
+                const Text('Query UDP/123 SNTP to measure device clock offset & network delay.')
+              else ...[
+                KeyValueRow(label: 'Server Time', value: _ntpResult!.serverTime.toIso8601String(), monospace: true),
+                KeyValueRow(label: 'Clock Offset', value: '${_ntpResult!.offsetMs.toStringAsFixed(1)} ms', monospace: true),
+                KeyValueRow(label: 'NTP Delay', value: '${_ntpResult!.delayMs.toStringAsFixed(1)} ms', monospace: true),
+              ],
+            ],
+          ),
         ],
       ),
     );

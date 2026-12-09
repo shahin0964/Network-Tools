@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 import '../../../core/errors/app_failure.dart';
 import '../../../core/permissions/permission_service.dart';
+import '../../../core/utils/oui_lookup.dart';
 import '../../../core/widgets/info_card.dart';
 import '../../../core/widgets/state_views.dart';
 import '../../../core/widgets/status_badge.dart';
@@ -214,7 +215,13 @@ class _WifiScreenState extends ConsumerState<WifiScreen> {
       ),
       children: [
         KeyValueRow(label: 'SSID', value: ssidDisplay),
-        KeyValueRow(label: 'BSSID', value: d.bssid ?? 'Unavailable', monospace: true),
+        KeyValueRow(
+          label: 'BSSID',
+          value: d.bssid != null
+              ? (OuiLookup.lookup(d.bssid) != null ? '${d.bssid} (${OuiLookup.lookup(d.bssid)})' : d.bssid!)
+              : 'Unavailable',
+          monospace: true,
+        ),
         KeyValueRow(label: 'Signal (RSSI)', value: d.rssiDbm != null ? '${d.rssiDbm} dBm' : 'Unavailable', monospace: true),
         KeyValueRow(label: 'Frequency / Channel', value: d.frequencyMhz != null ? '${d.frequencyMhz} MHz (Ch ${d.channel ?? "?"})' : 'Unavailable', monospace: true),
         KeyValueRow(label: 'Link Speed', value: d.linkSpeedMbps != null ? '${d.linkSpeedMbps} Mbps' : 'Unavailable', monospace: true),
@@ -347,7 +354,10 @@ class _WifiScreenState extends ConsumerState<WifiScreen> {
             ListTile(
               contentPadding: EdgeInsets.zero,
               dense: true,
-              title: Text(ap.ssid, style: const TextStyle(fontWeight: FontWeight.w600)),
+              title: Text(
+                OuiLookup.lookup(ap.bssid) != null ? '${ap.ssid} • ${OuiLookup.lookup(ap.bssid)}' : ap.ssid,
+                style: const TextStyle(fontWeight: FontWeight.w600),
+              ),
               subtitle: Text('${ap.bssid} • ${ap.band} Ch ${ap.channel ?? "?"} (${ap.channelWidthMhz} MHz) • ${ap.securityLabel}'),
               trailing: Text(
                 '${ap.rssiDbm} dBm',
