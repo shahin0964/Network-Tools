@@ -60,43 +60,54 @@ class _SplashScreenState extends ConsumerState<SplashScreen> with SingleTickerPr
     final size = MediaQuery.sizeOf(context);
     return Scaffold(
       backgroundColor: const Color(0xFF010A2E),
-      body: Stack(
-        fit: StackFit.expand,
-        children: [
-          Image.asset(
-            'assets/images/splash_bg.jpg',
-            fit: BoxFit.cover,
-            width: double.infinity,
-            height: double.infinity,
+      body: Container(
+        decoration: const BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: [Color(0xFF010722), Color(0xFF010A2E), Color(0xFF021140)],
           ),
-          Positioned(
-            left: 0,
-            right: 0,
-            top: size.height * 0.725,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                AnimatedBuilder(
-                  animation: _spinController,
-                  builder: (_, __) => CustomPaint(
-                    size: const Size(54, 54),
-                    painter: _SegmentedRingPainter(_spinController.value),
-                  ),
-                ),
-                const SizedBox(height: 12),
-                Text(
-                  _statusText,
-                  style: const TextStyle(
-                    color: Colors.white,
-                    fontSize: 14,
-                    fontWeight: FontWeight.w600,
-                    letterSpacing: 0.3,
-                  ),
-                ),
-              ],
+        ),
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            Center(
+              child: Image.asset(
+                'assets/images/splash_bg.jpg',
+                fit: BoxFit.contain,
+                width: double.infinity,
+                height: double.infinity,
+              ),
             ),
-          ),
-        ],
+            Positioned(
+              left: 0,
+              right: 0,
+              top: size.height * 0.72,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  AnimatedBuilder(
+                    animation: _spinController,
+                    builder: (_, __) => CustomPaint(
+                      size: const Size(52, 52),
+                      painter: _SegmentedRingPainter(_spinController.value),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  Text(
+                    _statusText,
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w600,
+                      letterSpacing: 0.3,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
